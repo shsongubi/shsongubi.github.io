@@ -3,6 +3,7 @@ import type {BackupFile, Memo, MemoImage} from '../types/memo';
 import {fileStamp, newId} from './format';
 import {normalizePath} from './folders';
 import {downloadBlob, extractImageIds} from './image';
+import {foldTags} from './legacy';
 import type {Sealed, VaultRecord} from './vault';
 
 function blobToDataUrl(blob: Blob) {
@@ -72,7 +73,8 @@ function normalizeMemo(r: Raw): Memo {
               .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
         : [];
 
-    return {
+    // 예전 해시태그는 본문 끝으로 옮긴다 (잠근 글의 태그는 암호문 안에 있어 열 때 옮김)
+    return foldTags({
         id: typeof r.id === 'number' ? r.id : undefined,
         uid: str(r.uid) || newId(),
         kind: r.kind === 'todo' ? 'todo' : 'memo',
@@ -90,7 +92,7 @@ function normalizeMemo(r: Raw): Memo {
         comments,
         createdAt: str(r.createdAt, now),
         updatedAt: str(r.updatedAt, str(r.createdAt, now)),
-    };
+    });
 }
 
 export async function readBackup(file: File): Promise<{memos: Memo[]; images: MemoImage[]; folders: Partial<FolderMap>; vaults: VaultRecord[]}> {

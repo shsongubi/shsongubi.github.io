@@ -1,11 +1,12 @@
 import type {Memo, MemoImage, MemoKind} from '../types/memo';
 import {collectFolders, isInside, movePath, normalizePath, parentPath} from '../utils/folders';
+import {foldTags} from '../utils/legacy';
 import {
     createVaultRecord, fromB64, openBytes, openJSON, sealBytes, sealJSON, setOpened, toB64, tryOpen, type VaultRecord,
 } from '../utils/vault';
 
 const DB_NAME = 'memo-app';
-const DB_VERSION = 3;
+const DB_VERSION = 4; // v4: 메모·할일 폴더를 하나로 합치고 해시태그를 본문으로 옮김
 export const MEMOS = 'memos';
 export const IMAGES = 'images';
 const META = 'meta'; // 폴더 목록 등 앱 데이터 (v2)
@@ -14,14 +15,41 @@ export const IMPORT_BATCHES = 'importBatches';
 export const STAGED_MEMOS = 'stagedMemos';
 export const STAGED_IMAGES = 'stagedImages';
 
+/**
+ * v4 이전 데이터 옮기기 (같은 업그레이드 트랜잭션 안에서 실행 → 실패하면 이전 상태 그대로)
+ * - 메모 폴더와 할일 폴더 목록을 하나의 '자리' 목록으로 합친다 (같은 이름은 한 폴더가 됨)
+ * - 해시태그는 본문 끝에 '#태그' 줄로 옮겨 검색으로 계속 찾을 수 있게 한다 (잠근 글은 열 때 옮김)
+ */
+function migrateToV4(tx: IDBTransaction) {
+    const meta = tx.objectStore(META);
+    const lists: string[] = [];
+    let pending = 2;
+    (['memo', 'todo'] as const).forEach(k => {
+        const g = meta.get(`folders:${k}`);
+        g.onsuccess = () => {
+            lists.push(...((g.result?.value as string[] | undefined) ?? []));
+            if (--pending === 0) meta.put({key: FOLDERS_KEY, value: collectFolders(lists, [])});
+        };
+    });
+    const cur = tx.objectStore(MEMOS).openCursor();
+    cur.onsuccess = () => {
+        const c = cur.result;
+        if (!c) return;
+        const m = c.value as Memo;
+        if (!m.isLocked && m.hashtags?.length) c.update(foldTags(m));
+        c.continue();
+    };
+}
+
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDB(): Promise<IDBDatabase> {
     if (!dbPromise) {
         dbPromise = new Promise((resolve, reject) => {
             const req = indexedDB.open(DB_NAME, DB_VERSION);
-            req.onupgradeneeded = () => {
+            req.onupgradeneeded = e => {
                 const db = req.result;
+                const old = e.oldVersion;
                 if (!db.objectStoreNames.contains(MEMOS)) {
                     db.createObjectStore(MEMOS, {keyPath: 'id', autoIncrement: true});
                 }
@@ -40,6 +68,7 @@ function openDB(): Promise<IDBDatabase> {
                 if (!db.objectStoreNames.contains(STAGED_IMAGES)) {
                     db.createObjectStore(STAGED_IMAGES, {keyPath: 'key'}).createIndex('batch', 'batchId');
                 }
+                if (old > 0 && old < 4 && req.transaction) migrateToV4(req.transaction);
             };
             req.onsuccess = () => {
                 // 다른 탭에서 새 버전이 열리면 연결을 닫아 업그레이드를 막지 않는다
@@ -108,12 +137,12 @@ export const LOCKED_TITLE = '🔒 잠긴 글';
 export const getRawMemos = () => run<Memo[]>(MEMOS, 'readonly', s => s.getAll());
 
 async function decode(r: Memo): Promise<Memo> {
-    const m = {...r, kind: r.kind ?? 'memo', comments: r.comments ?? []} as Memo;
-    if (!m.isLocked || !m.sealed) return m;
+    const m = {...r, kind: r.kind ?? 'memo', comments: r.comments ?? [], hashtags: r.hashtags ?? []} as Memo;
+    if (!m.isLocked || !m.sealed) return foldTags(m);
     const {sealed, ...rest} = m;
     const p = await openJSON<LockedPayload>(sealed);
     if (!p) return {...rest, title: LOCKED_TITLE, content: '', comments: [], hashtags: [], isSealed: true};
-    return {...rest, ...p, isSealed: false};
+    return foldTags({...rest, ...p, hashtags: p.hashtags ?? [], isSealed: false});
 }
 
 /** 예전에 저장된 데이터에 없는 필드를 기본값으로 채우고, 열 수 있는 잠근 글은 풀어서 돌려준다 */
@@ -179,23 +208,20 @@ export const deleteImages = async (ids: string[]) => {
     await runMulti([IMAGES], tx => ids.forEach(id => tx.objectStore(IMAGES).delete(id)));
 };
 
-// ─── 폴더 ──────────────────────────────────────────
+// ─── 폴더 (자리) ────────────────────────────────────
+// 메모·할일·링크·이미지가 같은 폴더 트리를 함께 쓴다 (v4).
 // 빈 폴더도 남도록 폴더 목록을 따로 저장한다. 글이 들어 있는 폴더는 글의 category로도 알 수 있다.
+// FolderMap은 예전 백업·화면 코드와 맞추기 위해 종류별 키를 유지하지만 내용은 같다.
 export type FolderMap = Record<MemoKind, string[]>;
-const folderKey = (kind: MemoKind) => `folders:${kind}`;
+const FOLDERS_KEY = 'folders:all';
 
 export async function getFolderMap(): Promise<FolderMap> {
-    const [memo, todo] = await Promise.all(
-        (['memo', 'todo'] as MemoKind[]).map(kind =>
-            run<{key: string; value: string[]} | undefined>(META, 'readonly', s => s.get(folderKey(kind))).then(r => r?.value ?? []),
-        ),
-    );
-    return {memo, todo};
+    const all = await run<{key: string; value: string[]} | undefined>(META, 'readonly', s => s.get(FOLDERS_KEY)).then(r => r?.value ?? []);
+    return {memo: all, todo: all};
 }
 
 /** 메모 스토어를 훑으며 조건에 맞는 글의 폴더를 바꾸고, 폴더 목록도 같은 트랜잭션에서 갱신 */
 function rewriteFolders(
-    kind: MemoKind,
     mapCategory: (m: Memo) => string | null,          // null이면 그대로
     mapList: (list: string[]) => string[],
 ) {
@@ -205,46 +231,42 @@ function rewriteFolders(
             const cursor = cursorReq.result;
             if (!cursor) return;
             const m = cursor.value as Memo;
-            if ((m.kind ?? 'memo') === kind) {
-                const next = mapCategory(m);
-                if (next !== null && next !== m.category) cursor.update({...m, category: next});
-            }
+            const next = mapCategory(m);
+            if (next !== null && next !== m.category) cursor.update({...m, category: next});
             cursor.continue();
         };
         const metaStore = tx.objectStore(META);
-        const getReq = metaStore.get(folderKey(kind));
+        const getReq = metaStore.get(FOLDERS_KEY);
         getReq.onsuccess = () => {
             const list: string[] = getReq.result?.value ?? [];
-            metaStore.put({key: folderKey(kind), value: collectFolders(mapList(list), [])});
+            metaStore.put({key: FOLDERS_KEY, value: collectFolders(mapList(list), [])});
         };
     });
 }
 
-export const addFolder = (kind: MemoKind, path: string) =>
-    rewriteFolders(kind, () => null, list => [...list, normalizePath(path)]);
+export const addFolder = (path: string) =>
+    rewriteFolders(() => null, list => [...list, normalizePath(path)]);
 
 /** 폴더 이름 바꾸기 / 다른 폴더로 옮기기 (하위 폴더와 글이 함께 이동) */
-export const moveFolder = (kind: MemoKind, from: string, to: string) =>
+export const moveFolder = (from: string, to: string) =>
     rewriteFolders(
-        kind,
         m => (isInside(m.category, from) ? movePath(m.category, from, to) : null),
         list => [...list.map(p => movePath(p, from, to)), to],
     );
 
 /** 폴더 삭제: 안의 글과 하위 폴더는 한 단계 위로 올라간다 (글은 지우지 않음) */
-export const deleteFolder = (kind: MemoKind, path: string) => {
+export const deleteFolder = (path: string) => {
     const up = parentPath(path);
     return rewriteFolders(
-        kind,
         m => (isInside(m.category, path) ? movePath(m.category, path, up) : null),
         list => list.filter(p => p !== path).map(p => movePath(p, path, up)),
     );
 };
 
 /** 여러 글을 한 폴더로 이동 */
-export const moveMemosTo = (ids: number[], kind: MemoKind, dest: string) => {
+export const moveMemosTo = (ids: number[], dest: string) => {
     const target = new Set(ids);
-    return rewriteFolders(kind, m => (m.id != null && target.has(m.id) ? normalizePath(dest) : null), list => (dest ? [...list, dest] : list));
+    return rewriteFolders(m => (m.id != null && target.has(m.id) ? normalizePath(dest) : null), list => (dest ? [...list, dest] : list));
 };
 
 /** 여러 글의 표시 상태(숨김 등)를 한 번에 바꾼다. 내용 수정이 아니므로 수정일은 그대로 */
@@ -273,7 +295,7 @@ export async function importData(memos: Memo[], images: MemoImage[], mode: 'merg
     const byUid = new Map(existing.map(m => [m.uid, m]));
     const neededImages = new Set<string>();
 
-    const currentFolders = mode === 'merge' ? await getFolderMap() : {memo: [], todo: []};
+    const currentFolders = mode === 'merge' ? (await getFolderMap()).memo : [];
 
     await runMulti([MEMOS, IMAGES, META], tx => {
         const ms = tx.objectStore(MEMOS);
@@ -284,9 +306,8 @@ export async function importData(memos: Memo[], images: MemoImage[], mode: 'merg
             ms.clear();
             is.clear();
         }
-        (['memo', 'todo'] as MemoKind[]).forEach(kind =>
-            meta.put({key: folderKey(kind), value: collectFolders([...currentFolders[kind], ...(folders?.[kind] ?? [])], [])}),
-        );
+        // 예전 백업은 메모·할일 폴더가 따로 있다 → 하나로 합친다
+        meta.put({key: FOLDERS_KEY, value: collectFolders([...currentFolders, ...(folders?.memo ?? []), ...(folders?.todo ?? [])], [])});
         // 잠근 글을 열 수 있도록 금고(salt·확인값)도 합친다. 이 기기에 금고가 없으면 가져온 것을 기본으로
         if (vaults.length) {
             const merged = [...localVaults, ...vaults.filter(v => !localVaults.some(l => l.id === v.id))];
@@ -294,8 +315,9 @@ export async function importData(memos: Memo[], images: MemoImage[], mode: 'merg
             if (!localVaults.length) meta.put({key: ACTIVE_VAULT, value: vaults[vaults.length - 1].id});
         }
 
-        for (const memo of memos) {
+        for (let memo of memos) {
             const local = byUid.get(memo.uid);
+            memo = foldTags(memo);
             if (mode === 'replace') {
                 ms.put(forPut(memo));
             } else if (local) {

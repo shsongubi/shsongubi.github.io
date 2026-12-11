@@ -1,7 +1,6 @@
 import React, {useState} from 'react';
 import {FiEdit2, FiFolderPlus, FiMove, FiTrash2} from 'react-icons/fi';
 import {addFolder, deleteFolder, moveFolder} from '../db/memoDB';
-import type {MemoKind} from '../types/memo';
 import {folderName, type FolderNode, isInside, joinPath, parentPath, pathLabel} from '../utils/folders';
 import FolderPicker from './FolderPicker';
 import type {MenuItem} from './FolderTree';
@@ -18,7 +17,6 @@ type Dialog =
  * onChanged(from, to): 폴더 경로가 바뀌면 화면의 선택 상태를 맞출 수 있도록 알려준다
  */
 export function useFolderActions(
-    kind: MemoKind,
     folders: string[],
     onChanged: (from?: string, to?: string) => void | Promise<void>,
     notify: (msg: string) => void,
@@ -41,7 +39,7 @@ export function useFolderActions(
         if (from === to) return setDialog(null);
         if (isInside(to, from)) return notify('폴더를 자기 안으로 옮길 수 없습니다');
         if (exists(to) && !window.confirm(`'${pathLabel(to)}' 폴더가 이미 있습니다. 두 폴더를 합칠까요?`)) return;
-        run(() => moveFolder(kind, from, to), `'${pathLabel(to)}'(으)로 옮겼습니다`, from, to);
+        run(() => moveFolder(from, to), `'${pathLabel(to)}'(으)로 옮겼습니다`, from, to);
     };
 
     const remove = (node: FolderNode) => {
@@ -49,7 +47,7 @@ export function useFolderActions(
         const msg = node.total
             ? `'${node.name}' 폴더를 삭제할까요?\n안에 있는 글 ${node.total}개와 하위 폴더는 '${up ? pathLabel(up) : '최상위'}'(으)로 옮겨집니다.`
             : `'${node.name}' 폴더를 삭제할까요?`;
-        if (window.confirm(msg)) run(() => deleteFolder(kind, node.path), '폴더를 삭제했습니다', node.path, up);
+        if (window.confirm(msg)) run(() => deleteFolder(node.path), '폴더를 삭제했습니다', node.path, up);
     };
 
     const menuFor = (node: FolderNode): MenuItem[] => [
@@ -69,7 +67,7 @@ export function useFolderActions(
                 onConfirm={name => {
                     const path = joinPath(dialog.parent, name);
                     if (exists(path)) return notify('같은 이름의 폴더가 있습니다');
-                    run(() => addFolder(kind, path), '폴더를 만들었습니다');
+                    run(() => addFolder(path), '폴더를 만들었습니다');
                 }}
             />
         ) : dialog?.type === 'rename' ? (

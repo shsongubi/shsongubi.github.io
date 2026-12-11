@@ -167,7 +167,7 @@ const HomeView: React.FC<Props> = props => {
     const pinnedItems = memos.filter(m => m.isFavorite && !linkUids.has(m.uid)).slice(0, 8);
     const recentItems = recent.map(r => ({r, m: byUid.get(r.uid)})).filter((x): x is {r: RecentEntry; m: Memo} => !!x.m).slice(0, 8);
     const inboxCount = memos.filter(m => !m.category).length;
-    const placeCount = (p: PinnedPlace) => memos.filter(m => m.kind === p.kind && (m.category === p.path || m.category.startsWith(p.path + '/'))).length;
+    const placeCount = (p: PinnedPlace) => memos.filter(m => m.category === p.path || m.category.startsWith(p.path + '/')).length;
 
     return (
         <div className="mx-auto max-w-2xl lg:mx-0 lg:max-w-3xl">
@@ -215,12 +215,12 @@ const HomeView: React.FC<Props> = props => {
             {pinnedPlaces.length ? (
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                     {pinnedPlaces.map(p => (
-                        <div key={`${p.kind}:${p.path}`} className={`${tile} group relative`}>
+                        <div key={p.path} className={`${tile} group relative`}>
                             <button onClick={() => props.onOpenPlace(p)} className="block w-full p-3 text-left">
                                 <span className="block text-lg leading-none">{categoryIcon(p.path)}</span>
                                 <span className="mt-1.5 block truncate text-sm font-medium text-gray-100">{folderName(p.path)}</span>
                                 <span className="block truncate text-xs text-gray-500">
-                                    {p.kind === 'todo' ? '할일' : '메모'}{p.path.includes('/') && ` · ${pathLabel(p.path.split('/').slice(0, -1).join('/'))}`} · {placeCount(p)}
+                                    {placeCount(p)}개{p.path.includes('/') && ` · ${pathLabel(p.path.split('/').slice(0, -1).join('/'))}`}
                                 </span>
                             </button>
                             <button

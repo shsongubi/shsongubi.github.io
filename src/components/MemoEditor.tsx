@@ -34,7 +34,6 @@ interface Props {
     initialFolder?: string;     // 새 글의 기본 폴더 (지금 보고 있는 폴더)
     folders: string[];          // 고를 수 있는 전체 폴더
     frequentFolders: string[];  // 자주 쓰는 폴더 (빠른 선택)
-    allTags: string[];
     indentKeys?: IndentKeys;    // 들여쓰기 단축키 (설정)
     /** close=false: Ctrl+S — 저장 후 계속 편집. 저장된 글(새 id 포함)을 돌려준다 */
     onSave: (memo: Memo, removedImageIds: string[], opts: {close: boolean}) => Promise<Memo>;
@@ -44,9 +43,8 @@ interface Props {
 const time = (d = new Date()) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
 const VIEW_KEY = 'memo.editorView';
-const normalizeTag = (t: string) => t.trim().replace(/^#+/, '').replace(/[,\s]+/g, '');
 
-const MemoEditor: React.FC<Props> = ({memo, kind, preset, latestDaily, initialTitle, initialContent, linkNote, initialFolder, folders, frequentFolders, allTags, indentKeys = 'both', onSave, onClose}) => {
+const MemoEditor: React.FC<Props> = ({memo, kind, preset, latestDaily, initialTitle, initialContent, linkNote, initialFolder, folders, frequentFolders, indentKeys = 'both', onSave, onClose}) => {
     const isTodo = kind === 'todo';
     const presetInfo = preset ? findPreset(preset, kind) : undefined;
     // 새 일일업무: 오늘 날짜 제목 + 가장 최근 일일업무 내용을 이어받음
@@ -56,7 +54,6 @@ const MemoEditor: React.FC<Props> = ({memo, kind, preset, latestDaily, initialTi
         title: memo?.title ?? initialTitle ?? (dailyInit ? dailyTitle() : ''),
         category: memo?.category ?? preset ?? initialFolder ?? '',
         content: memo?.content ?? initialContent ?? (dailyInit && latestDaily ? latestDaily.content : presetInfo?.template ?? ''),
-        tags: memo?.hashtags ?? [],
         isFavorite: memo?.isFavorite ?? false,
     });
     const initial = initialRef.current;
@@ -67,8 +64,6 @@ const MemoEditor: React.FC<Props> = ({memo, kind, preset, latestDaily, initialTi
     const [title, setTitle] = useState(initial.title);
     const [category, setCategory] = useState(initial.category);
     const [content, setContent] = useState(initial.content);
-    const [tags, setTags] = useState<string[]>(initial.tags);
-    const [tagInput, setTagInput] = useState('');
     const [isFavorite, setIsFavorite] = useState(initial.isFavorite);
     const [view, setView] = useState<ViewMode>(() => {
         try {
@@ -111,8 +106,8 @@ const MemoEditor: React.FC<Props> = ({memo, kind, preset, latestDaily, initialTi
     };
 
     const isDirty = () =>
-        JSON.stringify({title, category, content, tags, isFavorite}) !== JSON.stringify(initialRef.current) ||
-        tagInput.trim() !== '' || sessionImageIds.current.some(id => !base?.imageIds.includes(id));
+        JSON.stringify({title, category, content, isFavorite}) !== JSON.stringify(initialRef.current) ||
+        sessionImageIds.current.some(id => !base?.imageIds.includes(id));
 
     // ─── 본문 편집 도우미 ──────────────────────────────
     /** 본문을 바꾼다. 편집창이 보이면 브라우저 입력으로 넣어 Ctrl+Z 되돌리기가 유지되게 한다 */
@@ -276,16 +271,6 @@ const MemoEditor: React.FC<Props> = ({memo, kind, preset, latestDaily, initialTi
         if (template) replaceContent(template);
     };
 
-    const addTag = (raw: string) => {
-        const t = normalizeTag(raw);
-        if (t && !tags.includes(t)) setTags([...tags, t]);
-        setTagInput('');
-    };
-
-    const tagSuggestions = allTags
-        .filter(t => !tags.includes(t) && (!tagInput || t.toLowerCase().includes(normalizeTag(tagInput).toLowerCase())))
-        .slice(0, 12);
-
     // ─── 저장 / 닫기 ────────────────────────────────
     /** 이미지 정리: 이번 편집에서 다룬 이미지 중 최종 본문에 없는 것 */
     const unusedImages = (keep: string[]) =>
@@ -300,8 +285,6 @@ const MemoEditor: React.FC<Props> = ({memo, kind, preset, latestDaily, initialTi
         const now = new Date().toISOString();
         const finalContent = isTodo ? normalizeTodo(content, todayStr()) : content;
         const imageIds = extractImageIds(finalContent);
-        const pendingTag = normalizeTag(tagInput);
-        const finalTags = pendingTag && !tags.includes(pendingTag) ? [...tags, pendingTag] : tags;
         const finalTitle = title.trim() || (isTodo && isDaily(category) ? dailyTitle() : deriveTitle(finalContent));
         const next: Memo = {
             ...(base ?? {}),  // 숨김·잠금 등 편집기에서 다루지 않는 값은 그대로 유지
@@ -311,7 +294,7 @@ const MemoEditor: React.FC<Props> = ({memo, kind, preset, latestDaily, initialTi
             title: finalTitle,
             category: normalizePath(category),
             content: finalContent,
-            hashtags: finalTags,
+            hashtags: [],
             imageIds,
             isFavorite,
             comments: base?.comments ?? [],
@@ -331,12 +314,8 @@ const MemoEditor: React.FC<Props> = ({memo, kind, preset, latestDaily, initialTi
                 replaceContent(finalContent, ta?.selectionStart, ta?.selectionEnd);
             }
             if (finalTitle !== title) setTitle(finalTitle);
-            if (finalTags !== tags) {
-                setTags(finalTags);
-                setTagInput('');
-            }
             setCarriedFrom(null);
-            initialRef.current = {title: finalTitle, category: next.category, content: finalContent, tags: finalTags, isFavorite};
+            initialRef.current = {title: finalTitle, category: next.category, content: finalContent, isFavorite};
             setSavedAt(time());
             setSaving(false);
         } catch {
@@ -397,7 +376,7 @@ const MemoEditor: React.FC<Props> = ({memo, kind, preset, latestDaily, initialTi
         {mode: 'preview', label: '미리보기만', icon: <FiEye />},
     ];
 
-    const metaSummary = [category && `📁 ${pathLabel(category)}`, ...tags.map(t => `#${t}`)].filter(Boolean).join(' ') || '폴더 · 태그';
+    const metaSummary = category ? `📁 ${pathLabel(category)}` : '📥 정리 안 된 기록';
 
     return (
         <div className="fixed inset-0 z-40 flex h-[100dvh] flex-col bg-gray-900 text-gray-200">
@@ -412,7 +391,7 @@ const MemoEditor: React.FC<Props> = ({memo, kind, preset, latestDaily, initialTi
                 </span>
                 <button
                     onClick={() => setIsFavorite(v => !v)}
-                    aria-label={isFavorite ? '즐겨찾기 해제' : '즐겨찾기'}
+                    aria-label={isFavorite ? '고정 해제' : '고정 (첫 화면에 표시)'}
                     aria-pressed={isFavorite}
                     className={`rounded-full p-2 hover:bg-gray-800 ${isFavorite ? 'text-amber-400' : 'text-gray-400'}`}
                 >
@@ -472,51 +451,6 @@ const MemoEditor: React.FC<Props> = ({memo, kind, preset, latestDaily, initialTi
                             ))}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5">
-                            {tags.map(t => (
-                                <span key={t} className="flex items-center gap-1 rounded-full bg-indigo-900/60 py-0.5 pl-2.5 pr-1 text-sm text-indigo-200">
-                                    #{t}
-                                    <button onClick={() => setTags(tags.filter(x => x !== t))} aria-label={`${t} 태그 삭제`} className="rounded-full p-0.5 hover:bg-indigo-800">
-                                        <FiX size={14} />
-                                    </button>
-                                </span>
-                            ))}
-                            <input
-                                value={tagInput}
-                                onChange={e => {
-                                    const v = e.target.value;
-                                    if (/[,\s]$/.test(v)) addTag(v);
-                                    else setTagInput(v);
-                                }}
-                                onKeyDown={e => {
-                                    if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        addTag(tagInput);
-                                    } else if (e.key === 'Backspace' && !tagInput && tags.length) {
-                                        setTags(tags.slice(0, -1));
-                                    }
-                                }}
-                                onBlur={() => tagInput && addTag(tagInput)}
-                                placeholder="#태그 입력 후 띄어쓰기"
-                                enterKeyHint="done"
-                                className="min-w-[8rem] flex-1 bg-transparent py-1 text-base outline-none placeholder:text-gray-500 sm:text-sm"
-                            />
-                        </div>
-
-                        {tagSuggestions.length > 0 && (
-                            <div className="-mx-3 flex gap-1.5 overflow-x-auto px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                                {tagSuggestions.map(t => (
-                                    <button
-                                        key={t}
-                                        onMouseDown={e => e.preventDefault()}
-                                        onClick={() => addTag(t)}
-                                        className="shrink-0 rounded-full border border-gray-700 px-2.5 py-0.5 text-sm text-gray-400"
-                                    >
-                                        #{t}
-                                    </button>
-                                ))}
-                            </div>
-                        )}
                     </div>
                 )}
             </div>

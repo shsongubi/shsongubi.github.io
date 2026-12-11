@@ -69,7 +69,6 @@ const SettingsPage: React.FC = () => {
     const [memos, setMemos] = useState<Memo[]>([]);
     const [imageCount, setImageCount] = useState(0);
     const [folderMap, setFolderMap] = useState<FolderMap>({memo: [], todo: []});
-    const [folderKind, setFolderKind] = useState<MemoKind>('memo');
     const [storage, setStorage] = useState<{usage: number; quota: number; persisted: boolean} | null>(null);
     const [pendingImport, setPendingImport] = useState<{memos: Memo[]; images: MemoImage[]; folders: Partial<FolderMap>; vaults: VaultRecord[]; fileName: string} | null>(null);
     const [stagedCount, setStagedCount] = useState(0);
@@ -111,10 +110,10 @@ const SettingsPage: React.FC = () => {
     const set = <K extends keyof Settings>(key: K, value: Settings[K]) => update(s => ({...s, [key]: value}));
 
     // ─── 폴더 관리 ──────────────────────────────────
-    const kindMemos = useMemo(() => memos.filter(m => m.kind === folderKind), [memos, folderKind]);
-    const folderPaths = useMemo(() => collectFolders(folderMap[folderKind], kindMemos.map(m => m.category)), [folderMap, folderKind, kindMemos]);
-    const tree = useMemo(() => buildTree(folderPaths, countByFolder(kindMemos.map(m => m.category))), [folderPaths, kindMemos]);
-    const folderActions = useFolderActions(folderKind, folderPaths, reload, showToast);
+    // 자리(폴더)는 메모·할일·링크·이미지가 함께 쓴다
+    const folderPaths = useMemo(() => collectFolders(folderMap.memo, memos.map(m => m.category)), [folderMap, memos]);
+    const tree = useMemo(() => buildTree(folderPaths, countByFolder(memos.map(m => m.category))), [folderPaths, memos]);
+    const folderActions = useFolderActions(folderPaths, reload, showToast);
     const expanded = useExpanded('memo.folderOpen');
 
     // ─── 백업 ───────────────────────────────────────
@@ -292,7 +291,7 @@ const SettingsPage: React.FC = () => {
                 <div className="space-y-4">
                     <Section title="폴더 관리" description="⋯ 메뉴로 하위 폴더 만들기, 이름 바꾸기, 이동, 삭제를 할 수 있습니다. 폴더를 지우면 안의 글은 한 단계 위로 옮겨집니다.">
                         <div className="flex items-center justify-between gap-2">
-                            <Segmented<MemoKind> label="폴더 종류" value={folderKind} options={KINDS.map(k => ({value: k.kind, label: k.label}))} onChange={setFolderKind} />
+                            <span className="text-sm text-gray-400">메모·할일·링크·이미지가 같은 폴더를 함께 씁니다</span>
                             <button onClick={() => folderActions.createIn('')} className="flex items-center gap-1.5 rounded-lg bg-gray-700 px-3 py-1.5 text-sm hover:bg-gray-600">
                                 <FiFolderPlus /> 새 폴더
                             </button>
@@ -308,7 +307,7 @@ const SettingsPage: React.FC = () => {
 
                     <Section
                         title="비밀번호 잠금"
-                        description="남에게 보이면 안 되는 글을 잠급니다. 잠근 글의 제목·본문·댓글·태그·이미지는 암호화되어 저장되고, 백업 파일에도 암호화된 채로 들어갑니다. 글의 ⋯ 메뉴에서 '비밀번호로 잠그기'를 고르세요."
+                        description="남에게 보이면 안 되는 글을 잠급니다. 잠근 글의 제목·본문·댓글·이미지는 암호화되어 저장되고, 백업 파일에도 암호화된 채로 들어갑니다. 글의 ⋯ 메뉴에서 '비밀번호로 잠그기'를 고르세요."
                     >
                         {!vaultCount ? (
                             <button onClick={() => setVaultDialog('setup')} className="flex items-center gap-2 rounded-lg bg-violet-700/80 px-3 py-2 text-sm font-medium text-white hover:bg-violet-600">

@@ -18,7 +18,6 @@ interface Props {
     memo: Memo;
     highlight?: boolean;
     compact?: boolean;      // 간략히: 제목만 보이고 눌러서 펼침
-    activeTag: string | null;
     commentPageSize?: number;
     // 선택 모드
     selectable?: boolean;
@@ -31,7 +30,6 @@ interface Props {
     onMove: (memo: Memo) => void;
     onToggleHidden: (memo: Memo) => void;
     onToggleFavorite: (memo: Memo) => void;
-    onTagClick: (tag: string) => void;
     onCategoryClick: (category: string) => void;
     onAddComment: (memo: Memo, content: string) => Promise<void>;
     onEditComment: (memo: Memo, commentId: string, content: string) => Promise<void>;
@@ -63,8 +61,8 @@ const SelectBox: React.FC<{checked: boolean; label: string; onChange: () => void
 );
 
 const MemoCard: React.FC<Props> = ({
-    memo, highlight, compact = false, activeTag, commentPageSize, selectable, selected = false, onToggleSelect, onDragHandleStart,
-    onEdit, onDelete, onMove, onToggleHidden, onToggleFavorite, onTagClick, onCategoryClick,
+    memo, highlight, compact = false, commentPageSize, selectable, selected = false, onToggleSelect, onDragHandleStart,
+    onEdit, onDelete, onMove, onToggleHidden, onToggleFavorite, onCategoryClick,
     onAddComment, onEditComment, onDeleteComment, onUpdateContent, onCopyReport, backlinks = [], onOpenTodo,
     refBacklinks = [], focusCommentId, onCopyLink, onToggleLock, onUnlockRequest,
 }) => {
@@ -237,7 +235,7 @@ const MemoCard: React.FC<Props> = ({
                     {!compact && (
                         <button
                             onClick={() => onToggleFavorite(memo)}
-                            aria-label={memo.isFavorite ? '즐겨찾기 해제' : '즐겨찾기'}
+                            aria-label={memo.isFavorite ? '고정 해제' : '고정 (첫 화면에 표시)'}
                             className={`rounded-full p-1.5 ${memo.isFavorite ? 'text-amber-400' : 'text-gray-500'}`}
                         >
                             <FiStar size={18} fill={memo.isFavorite ? 'currentColor' : 'none'} />
@@ -299,7 +297,7 @@ const MemoCard: React.FC<Props> = ({
                 </div>
                 <button
                     onClick={() => onToggleFavorite(memo)}
-                    aria-label={memo.isFavorite ? '즐겨찾기 해제' : '즐겨찾기'}
+                    aria-label={memo.isFavorite ? '고정 해제' : '고정 (첫 화면에 표시)'}
                     aria-pressed={memo.isFavorite}
                     className={`-mr-2 -mt-1 rounded-full p-2 ${memo.isFavorite ? 'text-amber-400' : 'text-gray-500'}`}
                 >
@@ -350,22 +348,6 @@ const MemoCard: React.FC<Props> = ({
                         </button>
                     ))}
                     {refBacklinks.length > 3 && <div className="text-xs text-gray-500">외 {refBacklinks.length - 3}개</div>}
-                </div>
-            )}
-
-            {memo.hashtags.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                    {memo.hashtags.map(tag => (
-                        <button
-                            key={tag}
-                            onClick={() => onTagClick(tag)}
-                            className={`max-w-full rounded-full px-2 py-0.5 text-left text-sm [overflow-wrap:anywhere] ${
-                                activeTag === tag ? 'bg-indigo-500 text-white' : 'bg-indigo-900/50 text-indigo-200'
-                            }`}
-                        >
-                            #{tag}
-                        </button>
-                    ))}
                 </div>
             )}
 
