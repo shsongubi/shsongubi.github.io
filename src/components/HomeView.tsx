@@ -26,7 +26,7 @@ interface Props {
     onQuickSave: (q: QuickSave) => Promise<void>;
     onQuickImage: (files: File[], place: string) => Promise<void>;
     onExpand: (q: QuickSave) => void;   // 편집 화면에서 이어 쓰기
-    onOpen: (memo: Memo) => void;
+    onOpen: (memo: Memo, split?: boolean) => void;   // split: Shift+클릭 → PC에서 나란히 보기
     onOpenPlace: (p: PinnedPlace) => void;
     onOpenInbox: () => void;
     onOpenDaily: () => void;            // 오늘 일일업무 열기/만들기
@@ -182,7 +182,7 @@ const HomeView: React.FC<Props> = props => {
             </div>
             <div className={`${tile} p-3`}>
                 {dailyToday && (
-                    <button onClick={() => onOpen(dailyToday)} className="mb-2 flex w-full items-center gap-2 text-left">
+                    <button onClick={e => onOpen(dailyToday, e.shiftKey)} className="mb-2 flex w-full items-center gap-2 text-left">
                         <FiCalendar className="shrink-0 text-emerald-400" />
                         <span className="min-w-0 flex-1 truncate font-medium text-gray-100">{dailyToday.title}</span>
                         {dailyStats && dailyStats.total > 0 && <span className="shrink-0 text-xs text-gray-400">완료 {dailyStats.done}/{dailyStats.total}</span>}
@@ -192,7 +192,7 @@ const HomeView: React.FC<Props> = props => {
                     <ul className="space-y-0.5">
                         {todayTasks.map((t, i) => (
                             <li key={i}>
-                                <button onClick={() => onOpen(t.memo)} className="flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left text-sm hover:bg-gray-700/60">
+                                <button onClick={e => onOpen(t.memo, e.shiftKey)} className="flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left text-sm hover:bg-gray-700/60">
                                     <span className={`h-3 w-3 shrink-0 rounded-full border-2 ${t.status === 'progress' ? 'border-sky-400 bg-sky-400' : 'border-gray-500'}`} />
                                     <span className="min-w-0 flex-1 truncate text-gray-200">{t.text}</span>
                                     {t.due && t.due < today && <span className="shrink-0 text-xs font-medium text-red-400">{shortStamp(t.due)} 지남</span>}
@@ -254,7 +254,7 @@ const HomeView: React.FC<Props> = props => {
                                     {l.isFavorite && <FiStar size={11} fill="currentColor" className="shrink-0 text-amber-300" />}
                                     <span className="truncate">{l.title || hostOf(url)}</span>
                                 </a>
-                                <button onClick={() => onOpen(l)} aria-label={`${l.title} 링크 정보`} className="border-l border-violet-800/60 px-2 text-violet-400 hover:bg-violet-900/70">⋯</button>
+                                <button onClick={e => onOpen(l, e.shiftKey)} aria-label={`${l.title} 링크 정보`} className="border-l border-violet-800/60 px-2 text-violet-400 hover:bg-violet-900/70">⋯</button>
                             </span>
                         );
                     })}
@@ -269,7 +269,7 @@ const HomeView: React.FC<Props> = props => {
                     <div className={section}><span>고정한 항목</span></div>
                     <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                         {pinnedItems.map(m => (
-                            <button key={m.uid} onClick={() => onOpen(m)} className={`${tile} flex items-center gap-2 px-3 py-2.5 text-left text-sm`}>
+                            <button key={m.uid} onClick={e => onOpen(m, e.shiftKey)} className={`${tile} flex items-center gap-2 px-3 py-2.5 text-left text-sm`}>
                                 <KindIcon memo={m} />
                                 <span className="min-w-0 flex-1 truncate text-gray-100">{m.title}</span>
                                 {m.category && <span className="max-w-[40%] shrink-0 truncate text-xs text-gray-500">{folderName(m.category)}</span>}
@@ -290,7 +290,7 @@ const HomeView: React.FC<Props> = props => {
                 <ul className="divide-y divide-gray-800 rounded-xl bg-gray-800/50">
                     {recentItems.map(({r, m}) => (
                         <li key={r.uid}>
-                            <button onClick={() => onOpen(m)} className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm hover:bg-gray-800">
+                            <button onClick={e => onOpen(m, e.shiftKey)} className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm hover:bg-gray-800">
                                 <KindIcon memo={m} />
                                 <span className="min-w-0 flex-1">
                                     <span className="block truncate text-gray-100">{m.title}</span>

@@ -2,10 +2,13 @@ import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import {Link, useNavigate} from 'react-router-dom';
 import {
     FiArrowDown, FiArrowUp, FiCheckSquare, FiChevronDown, FiCornerLeftUp, FiEye, FiEyeOff, FiFolder, FiFolderPlus, FiGrid, FiInbox,
-    FiCalendar, FiHome, FiList, FiLock, FiPlus, FiSearch, FiSettings, FiStar, FiTrash2, FiUnlock, FiX,
+    FiCalendar, FiCommand, FiEdit2, FiHome, FiList, FiMaximize2, FiLock, FiPlus, FiSearch, FiSettings, FiStar, FiTrash2, FiUnlock, FiX,
 } from 'react-icons/fi';
 import {LinkDialog} from '../components/CommentInput';
 import HomeView, {type PinnedPlace, type QuickSave} from '../components/HomeView';
+import InlineEditor from '../components/InlineEditor';
+import QuickSwitcher, {type SwitcherAction} from '../components/QuickSwitcher';
+import {useOpenItems, useWide} from '../utils/openItems';
 import {useFolderActions} from '../components/FolderActions';
 import {countStaged} from '../db/importStore';
 import FolderPicker from '../components/FolderPicker';
@@ -103,6 +106,12 @@ const MemoPage: React.FC = () => {
     const [linkDialog, setLinkDialog] = useState(false);
     const [recent, pushRecent] = useRecent();
     const searchRef = useRef<HTMLInputElement>(null);
+    // 열어 둔 항목 띠 · PC 오른쪽 보기 패널 · 바로 고치기 · 빠른 이동
+    const openItems = useOpenItems();
+    const wide = useWide();
+    const [panelComment, setPanelComment] = useState<string | undefined>();
+    const [editingUid, setEditingUid] = useState<string | null>(null);
+    const [switcher, setSwitcher] = useState(false);
     const [fabOpen, setFabOpen] = useState(false);
     const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -448,6 +457,40 @@ const MemoPage: React.FC = () => {
         await saveMemo(next);
     };
 
+    // ─── 항목 열기 (띠 · 패널 · 팝업) ─────────────────
+    /** PC에서는 오른쪽 패널(Shift면 나란히), 휴대폰에서는 팝업으로 연다. 열린 항목은 위쪽 띠에 남는다 */
+    const showItem = (uid: string, o: {title?: string; commentId?: string; split?: boolean} = {}) => {
+        openItems.open(uid, o.split && wide);
+        pushRecent(uid);
+        if (wide) {
+            setPopup(null);
+            setPanelComment(o.commentId);
+        } else {
+            setPopup({uids: [uid], title: o.title ?? '보기', commentId: o.commentId});
+        }
+    };
+    const showItemRef = useRef(showItem);
+    showItemRef.current = showItem;
+
+    // 지워진 글은 띠에서 뺀다
+    useEffect(() => {
+        if (!loading) openItems.prune(uid => memos.some(m => m.uid === uid));
+    }, [loading, memos]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Ctrl/⌘+K: 빠른 이동 (전체 편집 화면이 열려 있을 때는 제외)
+    const editorOpenRef = useRef(false);
+    editorOpenRef.current = !!editor;
+    useEffect(() => {
+        const on = (e: KeyboardEvent) => {
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k' && !editorOpenRef.current) {
+                e.preventDefault();
+                setSwitcher(v => !v);
+            }
+        };
+        window.addEventListener('keydown', on);
+        return () => window.removeEventListener('keydown', on);
+    }, []);
+
     // ─── 할일 ↔ 메모 연결 ───────────────────────────
     const memosByUid = useMemo(() => new Map(memos.filter(m => m.kind === 'memo').map(m => [m.uid, m])), [memos]);
 
@@ -472,7 +515,7 @@ const MemoPage: React.FC = () => {
     const linkApi = useMemo<TaskLinkApi>(
         () => ({
             memosByUid,
-            openMemos: uids => setPopup({uids, title: '연결된 메모'}),
+            openMemos: uids => (uids.length === 1 ? showItemRef.current(uids[0], {title: '연결된 메모'}) : setPopup({uids, title: '연결된 메모'})),
             createMemo: target => setEditor({memo: null, kind: 'memo', linkTo: target}),
             pickMemo: target => setPicker(target),
         }),
@@ -495,10 +538,12 @@ const MemoPage: React.FC = () => {
         return map;
     }, [memos]);
 
-    const openRef = useCallback(async (target: RefTarget) => {
+    const openRef = useCallback(async (target: RefTarget, opts?: {split?: boolean}) => {
         if (target.type !== 'image') {
             setImageView(null);
-            setPopup({uids: [target.uid], title: target.type === 'comment' ? '링크된 댓글' : '링크된 글', commentId: target.type === 'comment' ? target.commentId : undefined});
+            showItemRef.current(target.uid, {
+                title: target.type === 'comment' ? '링크된 댓글' : '링크된 글', commentId: target.type === 'comment' ? target.commentId : undefined, split: opts?.split,
+            });
             return;
         }
         const image = await getImage(target.imageId);
@@ -563,9 +608,7 @@ const MemoPage: React.FC = () => {
 
     // ─── 첫 화면 (홈) ───────────────────────────────
     /** 항목 열기: 팝업으로 보여주고 최근 본 항목에 남긴다 */
-    const openItem = (memo: Memo) => {
-        setPopup({uids: [memo.uid], title: memo.kind === 'todo' ? '할일' : '메모'});
-    };
+    const openItem = (memo: Memo, split = false) => showItem(memo.uid, {title: memo.kind === 'todo' ? '할일' : '메모', split});
 
     const createMemo = async (m: Partial<Memo> & Pick<Memo, 'kind' | 'title' | 'content'>) => {
         const now = new Date().toISOString();
@@ -798,6 +841,57 @@ const MemoPage: React.FC = () => {
     const dailyFolderPath = useMemo(() => folderPaths.find(isDaily), [folderMap, memos]); // eslint-disable-line react-hooks/exhaustive-deps
     const inJournal = section === 'list' && tab === 'todos' && !!folder && !!dailyFolderPath && (folder === dailyFolderPath || folder.startsWith(dailyFolderPath + '/'));
     const isHome = section === 'home';
+    const panelOpen = wide && !!openItems.primary && !!allByUid.get(openItems.primary);
+    const splitOpen = panelOpen && !!openItems.secondary;
+
+    const renderPane = (uid: string, slot: 'primary' | 'secondary') => {
+        const m = allByUid.get(uid);
+        const editing = editingUid === uid;
+        const iconBtn = 'rounded-lg p-1.5 text-gray-400 hover:bg-gray-800 hover:text-gray-100';
+        return (
+            <div key={slot} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-gray-900 ring-1 ring-gray-800">
+                <div className="flex items-center gap-0.5 border-b border-gray-800 py-1 pl-3 pr-1.5">
+                    <span className="min-w-0 flex-1 truncate text-sm text-gray-400">{m ? (m.category ? pathLabel(m.category) : '정리 안 된 기록') : ''}</span>
+                    {m && !m.isSealed && (
+                        <>
+                            <button onClick={() => setEditingUid(editing ? null : uid)} title={editing ? '보기로 돌아가기' : '바로 고치기 (자동 저장)'} className={`${iconBtn} flex items-center gap-1 text-xs`}>
+                                {editing ? <FiEye size={15} /> : <FiEdit2 size={15} />} {editing ? '보기' : '고치기'}
+                            </button>
+                            <button onClick={() => setEditor({memo: m, kind: m.kind})} title="전체 편집 화면" aria-label="전체 편집 화면" className={iconBtn}>
+                                <FiMaximize2 size={15} />
+                            </button>
+                        </>
+                    )}
+                    <button onClick={() => openItems.hide(slot)} title="패널 닫기 (띠에는 남음)" aria-label="패널 닫기" className={iconBtn}>
+                        <FiX size={16} />
+                    </button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto p-3">
+                    {!m ? (
+                        <p className="py-8 text-center text-sm text-gray-500">글이 삭제되었습니다.</p>
+                    ) : editing ? (
+                        <InlineEditor key={uid} memo={m} onSave={persist} onDone={() => setEditingUid(null)} />
+                    ) : (
+                        renderCard(m, {focusCommentId: slot === 'primary' ? panelComment : undefined})
+                    )}
+                    {slot === 'primary' && !splitOpen && !editing && (
+                        <p className="pt-3 text-center text-[11px] text-gray-600">링크나 위쪽 띠를 Shift+클릭하면 나란히 볼 수 있습니다</p>
+                    )}
+                </div>
+            </div>
+        );
+    };
+
+    const switcherActions: SwitcherAction[] = [
+        {id: 'home', label: '홈으로', run: () => setSection('home')},
+        {id: 'daily', label: '오늘 일일업무', hint: '일지', run: openDaily},
+        {id: 'new-memo', label: '새 메모 쓰기', run: () => openNew('memo')},
+        {id: 'new-todo', label: '새 할일 쓰기', run: () => openNew('todo')},
+        {id: 'new-link', label: '링크 추가', run: () => setLinkDialog(true)},
+        {id: 'inbox', label: '정리 안 된 기록 보기', run: () => goList('all', '')},
+        {id: 'search', label: '목록에서 검색', hint: '본문·댓글', run: goSearch},
+        {id: 'settings', label: '설정', run: () => navigate('/memo/settings')},
+    ];
 
     const emptyFolder = folder && !favoritesOnly && !hiddenView && !query.trim();
 
@@ -807,7 +901,7 @@ const MemoPage: React.FC = () => {
         <div className="min-h-[100dvh] overflow-x-clip bg-gray-900 text-gray-200">
             {/* 상단: 탭 · 검색 · 필터 · 정렬 */}
             <header ref={headerRef} className="sticky top-0 z-30 border-b border-gray-800 bg-gray-900/95 pt-[env(safe-area-inset-top)] backdrop-blur">
-                <div className="mx-auto max-w-3xl space-y-2 px-4 py-2 lg:max-w-7xl lg:px-6">
+                <div className={`mx-auto max-w-3xl space-y-2 px-4 py-2 lg:px-6 ${panelOpen ? 'lg:max-w-[1800px]' : 'lg:max-w-7xl'}`}>
                     <div className="flex flex-wrap items-center gap-2">
                         <h1 className={isHome ? 'order-1 flex-1 text-lg font-semibold text-gray-100 lg:w-72 lg:flex-none' : 'sr-only'}>{isHome ? '홈' : '메모'}</h1>
                         <div className={`order-1 flex-1 rounded-lg bg-gray-800 p-0.5 text-sm lg:w-72 lg:flex-none ${isHome ? 'hidden' : 'flex'}`}>
@@ -852,6 +946,13 @@ const MemoPage: React.FC = () => {
                                 {unlocked ? <FiUnlock size={19} /> : <FiLock size={19} />}
                             </button>
                         )}
+                        <button
+                            onClick={() => setSwitcher(true)}
+                            title="빠른 이동 (Ctrl+K)"
+                            className="order-2 hidden items-center gap-1.5 rounded-lg bg-gray-800 px-2.5 py-2 text-sm text-gray-400 hover:bg-gray-700 hover:text-gray-200 lg:order-3 lg:flex"
+                        >
+                            <FiCommand size={14} /> 빠른 이동 <kbd className="rounded border border-gray-600 px-1 text-[10px]">Ctrl K</kbd>
+                        </button>
                         <Link to="/memo/settings" aria-label="설정" title="설정" className="order-2 -mr-2 rounded-full p-2 text-gray-300 hover:bg-gray-800 lg:order-3">
                             <FiSettings size={20} />
                         </Link>
@@ -940,18 +1041,46 @@ const MemoPage: React.FC = () => {
                         </div>
                     )}
                     </>}
+                    {/* 열어 둔 항목 띠 */}
+                    {openItems.items.length > 0 && (
+                        <div className="-mx-4 flex items-center gap-1.5 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none] lg:mx-0 lg:px-0 [&::-webkit-scrollbar]:hidden" aria-label="열어 둔 항목">
+                            {openItems.items.map(uid => {
+                                const m = allByUid.get(uid);
+                                if (!m) return null;
+                                const active = wide && (openItems.primary === uid || openItems.secondary === uid);
+                                return (
+                                    <span key={uid} className={`flex max-w-[12rem] shrink-0 items-center rounded-lg text-xs ${active ? 'bg-gray-700 text-white ring-1 ring-emerald-600/70' : 'bg-gray-800/80 text-gray-400'}`}>
+                                        <button
+                                            onClick={e => showItem(uid, {split: e.shiftKey})}
+                                            title={wide ? `${m.title} (Shift+클릭: 나란히 보기)` : m.title}
+                                            className="flex min-w-0 items-center gap-1 py-1.5 pl-2.5 pr-1"
+                                        >
+                                            {m.kind === 'todo' ? <FiCheckSquare size={11} className="shrink-0 text-sky-400" /> : null}
+                                            <span className="truncate">{m.title}</span>
+                                        </button>
+                                        <button onClick={() => openItems.close(uid)} aria-label={`${m.title} 닫기`} className="rounded-r-lg py-1.5 pl-0.5 pr-2 text-gray-500 hover:text-gray-200">
+                                            <FiX size={12} />
+                                        </button>
+                                    </span>
+                                );
+                            })}
+                            {openItems.items.length > 1 && (
+                                <button onClick={openItems.clear} className="shrink-0 px-1.5 py-1 text-xs text-gray-500 hover:text-gray-300">모두 닫기</button>
+                            )}
+                        </div>
+                    )}
                 </div>
             </header>
 
-            <div className="mx-auto lg:flex lg:max-w-7xl lg:gap-6 lg:px-6">
-                {/* PC: 왼쪽 폴더 사이드바 */}
-                <aside className="hidden w-60 shrink-0 lg:block xl:w-64">
+            <div className={`mx-auto lg:flex lg:gap-6 lg:px-6 ${panelOpen ? 'lg:max-w-[1800px]' : 'lg:max-w-7xl'}`}>
+                {/* PC: 왼쪽 폴더 사이드바 (패널을 열면 좁은 화면에서는 접음) */}
+                <aside className={`hidden w-60 shrink-0 xl:w-64 ${panelOpen ? 'xl:block' : 'lg:block'}`}>
                     <div className="sticky overflow-y-auto py-4 pr-1" style={{top: headerH, maxHeight: `calc(100dvh - ${headerH}px)`}}>
                         {folderPanel}
                     </div>
                 </aside>
 
-                <main className="mx-auto min-w-0 max-w-3xl flex-1 px-4 pb-32 pt-4 lg:mx-0 lg:max-w-none lg:px-0">
+                <main className={`mx-auto min-w-0 max-w-3xl flex-1 px-4 pb-32 pt-4 lg:mx-0 lg:max-w-none lg:px-0 ${splitOpen ? 'lg:hidden' : ''}`}>
                     {loading ? (
                         <p className="py-10 text-center text-gray-500">불러오는 중…</p>
                     ) : isHome ? (
@@ -1037,6 +1166,18 @@ const MemoPage: React.FC = () => {
                         </div>
                     )}
                 </main>
+
+                {/* PC: 오른쪽 보기 패널 (Shift+클릭으로 두 개 나란히) */}
+                {panelOpen && (
+                    <section
+                        aria-label="보기 패널"
+                        className={`sticky hidden gap-3 self-start py-4 lg:flex ${splitOpen ? 'min-w-0 flex-1' : 'w-[44%] max-w-[44rem] shrink-0'}`}
+                        style={{top: headerH, height: `calc(100dvh - ${headerH}px)`}}
+                    >
+                        {renderPane(openItems.primary as string, 'primary')}
+                        {openItems.secondary && renderPane(openItems.secondary, 'secondary')}
+                    </section>
+                )}
             </div>
 
             {/* 선택 모드: 아래 작업 막대 */}
@@ -1128,7 +1269,7 @@ const MemoPage: React.FC = () => {
                             {id: 'home', label: '홈', icon: <FiHome size={20} />, active: isHome, onClick: () => { setSection('home'); window.scrollTo({top: 0}); }},
                             {id: 'list', label: '자리', icon: <FiFolder size={20} />, active: section === 'list' && !inJournal, onClick: () => goList(tab === 'images' ? 'images' : tab, inJournal ? null : folder)},
                             {id: 'journal', label: '일지', icon: <FiCalendar size={20} />, active: inJournal, onClick: goJournal},
-                            {id: 'search', label: '찾기', icon: <FiSearch size={20} />, active: false, onClick: goSearch},
+                            {id: 'search', label: '찾기', icon: <FiSearch size={20} />, active: switcher, onClick: () => setSwitcher(true)},
                         ].map(b => (
                             <button key={b.id} onClick={b.onClick} aria-current={b.active ? 'page' : undefined} className={`flex flex-col items-center gap-0.5 py-2 text-[11px] ${b.active ? 'text-emerald-400' : 'text-gray-400'}`}>
                                 {b.icon}
@@ -1240,7 +1381,7 @@ const MemoPage: React.FC = () => {
 
             {/* 할일 항목에 연결된 메모 팝업 (편집기는 이 위에 열림) */}
             {popup && (
-                <div className="fixed inset-0 z-[35] flex items-end justify-center bg-black/60 sm:items-center" onClick={() => setPopup(null)}>
+                <div className="fixed inset-0 z-[35] flex items-end justify-center bg-black/60 sm:items-center" onClick={() => { setPopup(null); setEditingUid(null); }}>
                     <div
                         role="dialog"
                         aria-label={popup.title}
@@ -1249,7 +1390,15 @@ const MemoPage: React.FC = () => {
                     >
                         <div className="flex items-center border-b border-gray-800 px-4 py-2">
                             <h2 className="flex-1 font-semibold text-gray-100">{popup.title} {popup.uids.length > 1 ? popup.uids.length : ''}</h2>
-                            <button onClick={() => setPopup(null)} aria-label="닫기" className="-mr-2 rounded-full p-2 hover:bg-gray-800">
+                            {popup.uids.length === 1 && allByUid.get(popup.uids[0]) && !allByUid.get(popup.uids[0])?.isSealed && (
+                                <button
+                                    onClick={() => setEditingUid(editingUid === popup.uids[0] ? null : popup.uids[0])}
+                                    className="mr-1 flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-sm text-gray-300 hover:bg-gray-800"
+                                >
+                                    {editingUid === popup.uids[0] ? <><FiEye size={15} /> 보기</> : <><FiEdit2 size={15} /> 바로 고치기</>}
+                                </button>
+                            )}
+                            <button onClick={() => { setPopup(null); setEditingUid(null); }} aria-label="닫기" className="-mr-2 rounded-full p-2 hover:bg-gray-800">
                                 <FiX size={20} />
                             </button>
                         </div>
@@ -1257,11 +1406,26 @@ const MemoPage: React.FC = () => {
                             {popup.uids
                                 .map(uid => allByUid.get(uid))
                                 .filter((m): m is Memo => !!m)
-                                .map(m => renderCard(m, {focusCommentId: popup.commentId}))}
+                                .map(m => (editingUid === m.uid ? (
+                                    <InlineEditor key={m.uid} memo={m} onSave={persist} onDone={() => setEditingUid(null)} />
+                                ) : renderCard(m, {focusCommentId: popup.commentId})))}
                             {!popup.uids.some(uid => allByUid.has(uid)) && <p className="py-8 text-center text-sm text-gray-500">글이 삭제되었습니다.</p>}
                         </div>
                     </div>
                 </div>
+            )}
+
+            {switcher && (
+                <QuickSwitcher
+                    memos={memos}
+                    folders={folderPaths}
+                    recent={recent}
+                    actions={switcherActions}
+                    canSplit={wide}
+                    onOpen={(m, split) => openItem(m, split)}
+                    onPlace={path => goList(tab === 'images' ? 'all' : tab, path)}
+                    onClose={() => setSwitcher(false)}
+                />
             )}
 
             {imageView && (

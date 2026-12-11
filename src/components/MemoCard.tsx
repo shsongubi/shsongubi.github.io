@@ -340,7 +340,7 @@ const MemoCard: React.FC<Props> = ({
                     {refBacklinks.slice(0, 3).map(src => (
                         <button
                             key={src.uid}
-                            onClick={() => linkApi?.open({type: 'memo', uid: src.uid})}
+                            onClick={e => linkApi?.open({type: 'memo', uid: src.uid}, {split: e.shiftKey})}
                             className="flex w-full items-center gap-2 rounded-lg bg-gray-900/60 px-3 py-2 text-left text-sm hover:bg-gray-900"
                         >
                             {src.kind === 'todo' ? <FiCheckSquare className="shrink-0 text-gray-500" /> : <FiFileText className="shrink-0 text-gray-500" />}

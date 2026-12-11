@@ -29,7 +29,7 @@ const RefLink: React.FC<{target: RefTarget; children: React.ReactNode}> = ({targ
             title={title}
             onClick={e => {
                 e.stopPropagation(); // 할일 항목 안에서 눌러도 항목의 상태 창이 열리지 않게
-                api.open(target);
+                api.open(target, {split: e.shiftKey});
             }}
             className={`${cls} hover:bg-violet-800/60`}
         >
