@@ -7,6 +7,7 @@
  */
 import type {Memo, MemoImage} from '../types/memo';
 import {joinPath, normalizePath} from '../utils/folders';
+import {mergeJournal} from '../utils/journal';
 import {newId} from '../utils/format';
 import type {VaultRecord} from '../utils/vault';
 import {
@@ -215,10 +216,13 @@ export async function importFromBatch(batchId: string, uids: string[], opts: Imp
             content: rw(m, m.content),
             comments: m.comments.map(c => ({...c, content: rw(m, c.content)})),
             imageIds,
+            ...(m.entries ? {entries: m.entries.map(e => ({...e, content: rw(m, e.content)}))} : {}),
         };
         if (p.action === 'overwrite' && p.local) {
             // 덮어쓰기: 내용은 가져온 것, 위치(폴더)·id는 지금 글 그대로
-            records.push({...base, id: p.local.id, category: p.local.category});
+            records.push(base.kind === 'journal' && p.local.kind === 'journal'
+                ? mergeJournal(p.local, base) // 일지는 덮어쓰지 않고 기록을 합친다
+                : {...base, id: p.local.id, category: p.local.category});
             p.local.imageIds.filter(id => !imageIds.includes(id)).forEach(id => orphanLocalImages.push(id));
             result.overwritten++;
         } else if (p.action === 'copy') {

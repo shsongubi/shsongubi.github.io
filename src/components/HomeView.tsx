@@ -1,6 +1,7 @@
 import React, {useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {FiArrowUpRight, FiCalendar, FiCheckSquare, FiChevronRight, FiFileText, FiImage, FiInbox, FiLock, FiPlus, FiStar, FiX} from 'react-icons/fi';
-import type {Memo, MemoKind} from '../types/memo';
+import type {JournalEntry, Memo, MemoKind} from '../types/memo';
+import {stripRefs} from '../utils/links';
 import {folderName, pathLabel} from '../utils/folders';
 import {categoryIcon} from '../utils/presets';
 import {hostOf, linkOf, type RecentEntry, relativeTime} from '../utils/recent';
@@ -14,7 +15,10 @@ export interface PinnedPlace {
 export interface QuickSave {
     text: string;
     place: string;      // '' = 정리 안 된 기록
+    toJournal?: boolean; // 오늘 일지에 기록
 }
+
+const JOURNAL_CHIP_KEY = 'memo.qc.journal'; // 일지 칩을 켠 날짜 (다음 날 자동으로 꺼짐)
 
 interface Props {
     memos: Memo[];                      // 숨긴 글 제외
@@ -30,6 +34,8 @@ interface Props {
     onOpenPlace: (p: PinnedPlace) => void;
     onOpenInbox: () => void;
     onOpenDaily: () => void;            // 오늘 일일업무 열기/만들기
+    todayEntries: JournalEntry[];       // 오늘 일지 기록
+    onOpenJournal: () => void;
     onEditPins: () => void;
     onUnpinPlace: (p: PinnedPlace) => void;
     onAddLink: () => void;
@@ -47,6 +53,20 @@ const KindIcon: React.FC<{memo: Memo}> = ({memo}) =>
 const QuickCapture: React.FC<Pick<Props, 'quickPlaces' | 'onQuickSave' | 'onQuickImage' | 'onExpand'>> = ({quickPlaces, onQuickSave, onQuickImage, onExpand}) => {
     const [text, setText] = useState('');
     const [place, setPlace] = useState('');
+    const [toJournal, setToJournal] = useState(() => {
+        try {
+            return localStorage.getItem(JOURNAL_CHIP_KEY) === new Date().toDateString();
+        } catch {
+            return false;
+        }
+    });
+    const pickJournal = (on: boolean) => {
+        setToJournal(on);
+        try {
+            if (on) localStorage.setItem(JOURNAL_CHIP_KEY, new Date().toDateString());
+            else localStorage.removeItem(JOURNAL_CHIP_KEY);
+        } catch { /* 무시 */ }
+    };
     const [busy, setBusy] = useState(false);
     const ref = useRef<HTMLTextAreaElement>(null);
     const fileRef = useRef<HTMLInputElement>(null);
@@ -64,7 +84,7 @@ const QuickCapture: React.FC<Pick<Props, 'quickPlaces' | 'onQuickSave' | 'onQuic
         if (!text.trim() || busy) return;
         setBusy(true);
         try {
-            await onQuickSave({text, place});
+            await onQuickSave({text, place, toJournal});
             setText('');
         } finally {
             setBusy(false);
@@ -93,13 +113,25 @@ const QuickCapture: React.FC<Pick<Props, 'quickPlaces' | 'onQuickSave' | 'onQuic
             />
             <div className="mt-2 flex items-center gap-1.5">
                 <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    <button
+                        type="button"
+                        onClick={() => pickJournal(!toJournal)}
+                        aria-pressed={toJournal}
+                        title="켜 두면 오늘은 일지에 바로 기록 (다음 날 자동으로 꺼짐)"
+                        className={`flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs ${toJournal ? 'bg-emerald-700/70 text-white' : 'bg-gray-900 text-gray-400'}`}
+                    >
+                        📅 일지
+                    </button>
                     {['', ...quickPlaces.slice(0, 3)].map(p => (
                         <button
                             key={p || 'inbox'}
                             type="button"
-                            onClick={() => setPlace(p)}
-                            aria-pressed={place === p}
-                            className={`flex max-w-[11rem] shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs ${place === p ? 'bg-emerald-700/70 text-white' : 'bg-gray-900 text-gray-400'}`}
+                            onClick={() => {
+                                setPlace(p);
+                                pickJournal(false);
+                            }}
+                            aria-pressed={!toJournal && place === p}
+                            className={`flex max-w-[11rem] shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs ${!toJournal && place === p ? 'bg-emerald-700/70 text-white' : 'bg-gray-900 text-gray-400'}`}
                         >
                             {p ? <span>{categoryIcon(p)}</span> : <FiInbox size={12} />}
                             <span className="truncate">{p ? folderName(p) : '정리 안 된 기록'}</span>
@@ -117,7 +149,7 @@ const QuickCapture: React.FC<Pick<Props, 'quickPlaces' | 'onQuickSave' | 'onQuic
                 </button>
             </div>
             <p className="mt-1.5 text-[11px] text-gray-500">
-                {kindHint ? <span className="text-emerald-300">{kindHint}</span> : 'Enter 저장 · Shift+Enter 줄바꿈'}<span className="hidden text-gray-600 sm:inline"> · - [ ] 로 시작하면 할일, 주소만 쓰면 링크</span>
+                {toJournal ? <span className="text-emerald-300">오늘 일지에 시각과 함께 기록</span> : kindHint ? <span className="text-emerald-300">{kindHint}</span> : 'Enter 저장 · Shift+Enter 줄바꿈'}<span className="hidden text-gray-600 sm:inline"> · - [ ] 로 시작하면 할일, 주소만 쓰면 링크</span>
             </p>
             <input
                 ref={fileRef}
@@ -176,8 +208,8 @@ const HomeView: React.FC<Props> = props => {
             {/* 오늘 */}
             <div className={section}>
                 <span className="font-medium text-gray-200">오늘 · {now.getMonth() + 1}월 {now.getDate()}일 {DAYS[now.getDay()]}</span>
-                <button onClick={props.onOpenDaily} className="flex items-center gap-0.5 text-xs text-gray-400 hover:text-gray-200">
-                    {dailyToday ? '일일업무 열기' : '일일업무 만들기'} <FiChevronRight />
+                <button onClick={props.onOpenJournal} className="flex items-center gap-0.5 text-xs text-gray-400 hover:text-gray-200">
+                    일지 열기 <FiChevronRight />
                 </button>
             </div>
             <div className={`${tile} p-3`}>
@@ -186,6 +218,22 @@ const HomeView: React.FC<Props> = props => {
                         <FiCalendar className="shrink-0 text-emerald-400" />
                         <span className="min-w-0 flex-1 truncate font-medium text-gray-100">{dailyToday.title}</span>
                         {dailyStats && dailyStats.total > 0 && <span className="shrink-0 text-xs text-gray-400">완료 {dailyStats.done}/{dailyStats.total}</span>}
+                    </button>
+                )}
+                {props.todayEntries.length > 0 && (
+                    <button onClick={props.onOpenJournal} className="mb-2 block w-full space-y-1 rounded-lg bg-gray-900/50 px-2.5 py-2 text-left text-sm hover:bg-gray-900">
+                        <span className="block text-xs text-emerald-300/80">📅 오늘 일지 {props.todayEntries.length}</span>
+                        {props.todayEntries.slice(-3).map(e => (
+                            <span key={e.id} className="flex gap-2">
+                                <span className="shrink-0 tabular-nums text-gray-500">{e.time}</span>
+                                <span className="min-w-0 flex-1 truncate text-gray-300">{stripRefs(e.content).split('\n')[0]}</span>
+                            </span>
+                        ))}
+                    </button>
+                )}
+                {!dailyToday && (
+                    <button onClick={props.onOpenDaily} className="mb-1 flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-xs text-gray-500 hover:text-gray-300">
+                        <FiCalendar className="shrink-0" /> 오늘 일일업무(할일) 만들기
                     </button>
                 )}
                 {todayTasks.length ? (

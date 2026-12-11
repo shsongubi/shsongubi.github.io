@@ -77,7 +77,7 @@ function normalizeMemo(r: Raw): Memo {
     return foldTags({
         id: typeof r.id === 'number' ? r.id : undefined,
         uid: str(r.uid) || newId(),
-        kind: r.kind === 'todo' ? 'todo' : 'memo',
+        kind: r.kind === 'todo' ? 'todo' : r.kind === 'journal' && typeof r.journalDate === 'string' ? 'journal' : 'memo',
         title: str(r.title) || '제목 없음',
         category: normalizePath(str(r.category)),
         content,
@@ -92,7 +92,21 @@ function normalizeMemo(r: Raw): Memo {
         comments,
         createdAt: str(r.createdAt, now),
         updatedAt: str(r.updatedAt, str(r.createdAt, now)),
+        ...(r.kind === 'journal' && typeof r.journalDate === 'string' ? {journalDate: r.journalDate, entries: normalizeEntries(r.entries, now)} : {}),
     });
+}
+
+/** 일지 기록 (v4 이후 백업) */
+function normalizeEntries(v: unknown, now: string) {
+    return (Array.isArray(v) ? (v as Raw[]) : [])
+        .filter(e => e && str(e.content))
+        .map(e => ({
+            id: str(e.id) || newId(),
+            time: /^\d{2}:\d{2}$/.test(str(e.time)) ? str(e.time) : '00:00',
+            content: str(e.content),
+            createdAt: str(e.createdAt, now),
+            updatedAt: str(e.updatedAt, str(e.createdAt, now)),
+        }));
 }
 
 export async function readBackup(file: File): Promise<{memos: Memo[]; images: MemoImage[]; folders: Partial<FolderMap>; vaults: VaultRecord[]}> {

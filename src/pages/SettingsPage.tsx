@@ -185,7 +185,8 @@ const SettingsPage: React.FC = () => {
     const lockedCount = memos.filter(m => m.isLocked).length;
     const foreignSealed = unlocked ? memos.filter(m => m.isSealed).length : 0; // 다른 비밀번호로 잠긴 글
     const memoCount = memos.filter(m => m.kind === 'memo').length;
-    const todoCount = memos.length - memoCount;
+    const todoCount = memos.filter(m => m.kind === 'todo').length;
+    const journalCount = memos.filter(m => m.kind === 'journal').length;
     const hiddenCount = memos.filter(m => m.isHidden).length;
 
     return (
@@ -393,7 +394,7 @@ const SettingsPage: React.FC = () => {
                     </Section>
 
                     <Section title="저장 공간">
-                        <Row label="저장된 데이터" hint={`메모 ${memoCount} · 할일 ${todoCount} · 이미지 ${imageCount}${hiddenCount ? ` · 숨긴 글 ${hiddenCount}` : ''}`}>
+                        <Row label="저장된 데이터" hint={`메모 ${memoCount} · 할일 ${todoCount}${journalCount ? ` · 일지 ${journalCount}일` : ''} · 이미지 ${imageCount}${hiddenCount ? ` · 보관한 글 ${hiddenCount}` : ''}`}>
                             {storage && <span className="text-sm text-gray-400">{formatBytes(storage.usage)} 사용</span>}
                         </Row>
                         {storage && (

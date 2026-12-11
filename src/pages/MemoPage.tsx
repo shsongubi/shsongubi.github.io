@@ -7,8 +7,12 @@ import {
 import {LinkDialog} from '../components/CommentInput';
 import HomeView, {type PinnedPlace, type QuickSave} from '../components/HomeView';
 import InlineEditor from '../components/InlineEditor';
+import JournalView from '../components/JournalView';
 import QuickSwitcher, {type SwitcherAction} from '../components/QuickSwitcher';
 import {useOpenItems, useWide} from '../utils/openItems';
+import {
+    entryHead, type EntryRef, isJournal, journalRefs, journalsOn, newEntry, newJournal, nowTime, withEntries,
+} from '../utils/journal';
 import {useFolderActions} from '../components/FolderActions';
 import {countStaged} from '../db/importStore';
 import FolderPicker from '../components/FolderPicker';
@@ -25,7 +29,7 @@ import {
     addImage, deleteImages, deleteMemoWithImages, type FolderMap, getAllMemos, getFolderMap, getImage, getMetaValue, getVaultRecords, moveMemosTo, saveMemo,
     setMetaValue, updateMemos,
 } from '../db/memoDB';
-import type {Memo, MemoKind, SortKey} from '../types/memo';
+import type {JournalEntry, Memo, MemoKind, SortKey} from '../types/memo';
 import {
     buildTree, collectFolders, countByFolder, folderName, type FolderNode, isInside, joinPath, movePath, parentPath, pathLabel,
 } from '../utils/folders';
@@ -41,9 +45,20 @@ import {isUnlocked, lockVault, subscribeVault, useAutoLock, useVaultState} from 
 // 자리(폴더)는 하나 — 종류는 위쪽 칩으로 거른다
 type Tab = 'all' | 'memos' | 'todos' | 'links' | 'images';
 type EditorState = {memo: Memo | null; kind: MemoKind; preset?: string; folder?: string; linkTo?: LinkTarget; content?: string} | null;
-type Section = 'home' | 'list';
+type Section = 'home' | 'list' | 'journal';
 const SECTION_KEY = 'memo.section';
 const PINS_KEY = 'pins:places';
+const VIEWS_KEY = 'views:saved';
+
+/** 저장된 보기: 자주 쓰는 조건(종류·자리·검색어)에 이름을 붙여 둔다 */
+interface SavedView {
+    id: string;
+    name: string;
+    tab: Tab;
+    folder: string | null;
+    query: string;
+    favoritesOnly: boolean;
+}
 
 const TABS: {id: Tab; label: string}[] = [
     {id: 'all', label: '전체'},
@@ -54,8 +69,8 @@ const TABS: {id: Tab; label: string}[] = [
 ];
 const TAB_IDS = TABS.map(t => t.id);
 const isLink = (m: Memo) => m.kind === 'memo' && !m.isSealed && !!linkOf(m.content);
-const ofTab = (m: Memo, tab: Tab) =>
-    tab === 'all' || tab === 'images' ? true : tab === 'todos' ? m.kind === 'todo' : tab === 'links' ? isLink(m) : m.kind === 'memo' && !isLink(m);
+const ofTab = (m: Memo, tab: Tab) => m.kind !== 'journal' && (
+    tab === 'all' || tab === 'images' ? true : tab === 'todos' ? m.kind === 'todo' : tab === 'links' ? isLink(m) : m.kind === 'memo' && !isLink(m));
 const tabKind = (tab: Tab): MemoKind => (tab === 'todos' ? 'todo' : 'memo');
 const TAB_KEY = 'memo.tab';
 
@@ -101,6 +116,9 @@ const MemoPage: React.FC = () => {
             return 'home';
         }
     });
+    const isHome = section === 'home';
+    const isList = section === 'list';
+    const inJournal = section === 'journal';
     const [pinnedPlaces, setPinnedPlaces] = useState<PinnedPlace[]>([]);
     const [pinPick, setPinPick] = useState(false);
     const [linkDialog, setLinkDialog] = useState(false);
@@ -112,6 +130,11 @@ const MemoPage: React.FC = () => {
     const [panelComment, setPanelComment] = useState<string | undefined>();
     const [editingUid, setEditingUid] = useState<string | null>(null);
     const [switcher, setSwitcher] = useState(false);
+    // 업무 일지
+    const [journalDate, setJournalDate] = useState(todayStr);
+    const [highlightEntry, setHighlightEntry] = useState<string | undefined>();
+    const [extractTarget, setExtractTarget] = useState<{journal: Memo; entry: JournalEntry} | null>(null);
+    const [savedViews, setSavedViews] = useState<SavedView[]>([]);
     const [fabOpen, setFabOpen] = useState(false);
     const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -154,6 +177,7 @@ const MemoPage: React.FC = () => {
         setFolderMap(folders);
         setHasVault(vaults.length > 0);
         getMetaValue<PinnedPlace[]>(PINS_KEY, []).then(setPinnedPlaces).catch(() => undefined);
+        getMetaValue<SavedView[]>(VIEWS_KEY, []).then(v => setSavedViews(Array.isArray(v) ? v : [])).catch(() => undefined);
         countStaged().then(setStagedCount).catch(() => setStagedCount(0));
         setGalleryKey(k => k + 1);
         setLoading(false);
@@ -197,6 +221,9 @@ const MemoPage: React.FC = () => {
         () => [...countByFolder(memos.map(m => m.category)).entries()].sort((a, b) => b[1] - a[1]).map(([p]) => p).slice(0, 6),
         [memos],
     );
+
+    const journals = useMemo(() => memos.filter(isJournal), [memos]);
+    const jRefs = useMemo(() => journalRefs(journals), [journals]);
 
     const latestDaily = useMemo(
         () =>
@@ -424,8 +451,8 @@ const MemoPage: React.FC = () => {
         setSelectedIds(new Set());
         showToast(
             hidden
-                ? `${ids.length > 1 ? `${ids.length}개를 ` : ''}숨겼습니다. '숨긴 글'에서 다시 볼 수 있습니다`
-                : `${ids.length > 1 ? `${ids.length}개의 ` : ''}숨김을 해제했습니다`,
+                ? `${ids.length > 1 ? `${ids.length}개를 ` : ''}보관했습니다. '보관함'에서 다시 볼 수 있습니다`
+                : `${ids.length > 1 ? `${ids.length}개의 ` : ''}보관을 해제했습니다`,
         );
     };
 
@@ -460,6 +487,12 @@ const MemoPage: React.FC = () => {
     // ─── 항목 열기 (띠 · 패널 · 팝업) ─────────────────
     /** PC에서는 오른쪽 패널(Shift면 나란히), 휴대폰에서는 팝업으로 연다. 열린 항목은 위쪽 띠에 남는다 */
     const showItem = (uid: string, o: {title?: string; commentId?: string; split?: boolean} = {}) => {
+        const target = memos.find(m => m.uid === uid);
+        if (target?.kind === 'journal' && target.journalDate) {
+            setPopup(null);
+            openJournal(target.journalDate, o.commentId);
+            return;
+        }
         openItems.open(uid, o.split && wide);
         pushRecent(uid);
         if (wide) {
@@ -529,6 +562,7 @@ const MemoPage: React.FC = () => {
     const refBacklinks = useMemo(() => {
         const map = new Map<string, Memo[]>();
         memos.forEach(src => {
+            if (src.kind === 'journal') return; // 일지에서 언급한 것은 '기록' 칸에 따로 보인다
             const uids = new Set([...linkedUids(src.content), ...src.comments.flatMap(c => linkedUids(c.content))]);
             uids.forEach(uid => {
                 if (uid === src.uid) return;
@@ -622,8 +656,13 @@ const MemoPage: React.FC = () => {
     const placeLabel = (p: string) => (p ? `'${pathLabel(p)}'` : '정리 안 된 기록');
 
     /** 빠른 기록: '- [ ]'로 시작하면 할일, 주소 하나면 링크, 나머지는 메모 */
-    const quickSave = async ({text, place}: QuickSave) => {
+    const quickSave = async ({text, place, toJournal}: QuickSave) => {
         const t = text.trim();
+        if (toJournal) {
+            await addEntry(todayStr(), t);
+            showToast('오늘 일지에 기록했습니다');
+            return;
+        }
         if (/^(-\s*)?\[\s?\]/.test(t)) {
             const content = normalizeTodo(t.split('\n').map(l => l.replace(/^(\s*)(?:-\s*)?\[\s?\]\s*/, '$1- [ ] ')).join('\n'), todayStr());
             await createMemo({kind: 'todo', title: deriveTitle(content), content, category: place});
@@ -690,9 +729,89 @@ const MemoPage: React.FC = () => {
         setTimeout(() => searchRef.current?.focus(), 50);
     };
 
-    const goJournal = () => {
-        goList('todos', dailyFolderPath ?? null);
+
+    // ─── 업무 일지 ───────────────────────────────────
+    const openJournal = (date = todayStr(), entryId?: string) => {
+        setSection('journal');
+        setJournalDate(date);
+        setHighlightEntry(entryId);
+        setDrawerOpen(false);
+        endSelecting();
+        if (!entryId) window.scrollTo({top: 0});
     };
+    const goJournal = () => openJournal(todayStr());
+
+    /** 그날 일지에 기록 추가 (일지가 없으면 만든다). 오늘이면 지금 시각, 다른 날이면 23:59 */
+    const addEntry = async (date: string, content: string) => {
+        if (!content.trim()) return;
+        const journal = journalsOn(journals, date)[0] ?? newJournal(date);
+        const entry = newEntry(content, date === todayStr() ? nowTime() : '23:59');
+        await saveMemo(withEntries(journal, [...(journal.entries ?? []), entry]));
+        await reload();
+        return entry;
+    };
+    const updateEntry = async (journal: Memo, entryId: string, content: string) => {
+        const now = new Date().toISOString();
+        await persist(withEntries(journal, (journal.entries ?? []).map(e => (e.id === entryId ? {...e, content: content.trim(), updatedAt: now} : e))));
+    };
+    const deleteEntry = async (journal: Memo, entryId: string) => {
+        await persist(withEntries(journal, (journal.entries ?? []).filter(e => e.id !== entryId)));
+        showToast('기록을 삭제했습니다');
+    };
+    const openEntry = (r: EntryRef) => {
+        setPopup(null);
+        if (r.journal.journalDate) openJournal(r.journal.journalDate, r.entry.id);
+    };
+    /** 메모의 '기록' 칸에서 쓰면 오늘 일지에 그 메모를 @로 연결해 저장 */
+    const addJournalFromMemo = async (memo: Memo, content: string) => {
+        await addEntry(todayStr(), `${refMarkdown(`@${memo.title}`, {type: 'memo', uid: memo.uid})} ${content.trim()}`);
+        showToast('오늘 일지에 기록했습니다');
+    };
+    /** @자동완성에서 없는 이름 → 정리 안 된 기록에 빈 메모를 만들어 연결 */
+    const createMention = async (title: string) => {
+        const m = await createMemo({kind: 'memo', title, content: ''});
+        await reload();
+        showToast(`'${title}' 메모를 만들었습니다 (정리 안 된 기록)`);
+        return m;
+    };
+    /** 기록을 메모로 꺼내기: 새 메모가 생기고 일지에는 링크만 남는다 */
+    const extractEntry = async (journal: Memo, entry: JournalEntry, dest: string) => {
+        const title = entryHead(entry.content);
+        const memo = await createMemo({kind: 'memo', title, content: entry.content, category: dest});
+        const fresh = memos.find(m => m.uid === journal.uid) ?? journal;
+        const now = new Date().toISOString();
+        await saveMemo(withEntries(fresh, (fresh.entries ?? []).map(e => (e.id === entry.id ? {...e, content: `↗ ${refMarkdown(title, {type: 'memo', uid: memo.uid})}`, updatedAt: now} : e))));
+        await reload();
+        showToast(`'${title}' 메모로 꺼냈습니다`);
+    };
+    const copyEntryLink = async (journal: Memo, entry: JournalEntry) => {
+        const label = `${journal.journalDate?.slice(5).replace('-', '/') ?? ''} ${entry.time} 일지`;
+        const ok = await copyText(refMarkdown(label, {type: 'comment', uid: journal.uid, commentId: entry.id}));
+        showToast(ok ? '링크를 복사했습니다. 다른 글에 붙여넣으세요' : '복사하지 못했습니다');
+    };
+    const dailyOn = (date: string) =>
+        memos
+            .filter(m => m.kind === 'todo' && isDaily(m.category) && !m.isSealed && localDate(m.createdAt) === date)
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
+
+    // ─── 저장된 보기 ─────────────────────────────────
+    const saveViews = async (next: SavedView[]) => {
+        setSavedViews(next);
+        await setMetaValue(VIEWS_KEY, next);
+    };
+    const saveCurrentView = () => {
+        const suggestion = [folder === '' ? '정리 안 된 기록' : folder ? folderName(folder) : '', TABS.find(t => t.id === tab)?.label, query.trim()].filter(Boolean).join(' · ');
+        const name = window.prompt('이 보기의 이름', suggestion)?.trim();
+        if (!name) return;
+        saveViews([...savedViews, {id: newId(), name, tab, folder, query: query.trim(), favoritesOnly}]);
+        showToast(`'${name}' 보기를 저장했습니다`);
+    };
+    const applyView = (v: SavedView) => {
+        goList(v.tab, v.folder);
+        setQuery(v.query);
+        setFavoritesOnly(v.favoritesOnly);
+    };
+    const removeView = (v: SavedView) => window.confirm(`'${v.name}' 보기를 지울까요? (글은 지워지지 않습니다)`) && saveViews(savedViews.filter(x => x.id !== v.id));
 
     const renderCard = (memo: Memo, opts: {highlight?: boolean; inList?: boolean; focusCommentId?: string} = {}) => (
         <MemoCard
@@ -706,10 +825,13 @@ const MemoPage: React.FC = () => {
             onToggleSelect={toggleSelect}
             onDragHandleStart={opts.inList && canManage ? startDrag : undefined}
             onEdit={m => {
-                if (m.isSealed) return;
+                if (m.isSealed || m.kind === 'journal') return;
                 pushRecent(m.uid);
                 setEditor({memo: m, kind: m.kind});
             }}
+            journalRefs={jRefs.get(memo.uid)}
+            onOpenEntry={openEntry}
+            onAddJournal={addJournalFromMemo}
             onDelete={handleDelete}
             onMove={m => m.id != null && setMoveTarget({ids: [m.id], current: m.category})}
             onToggleHidden={m => m.id != null && setHidden([m.id], !m.isHidden)}
@@ -753,12 +875,12 @@ const MemoPage: React.FC = () => {
                 <FiHome size={15} className="shrink-0 text-emerald-400" />
                 <span className="flex-1">홈</span>
             </button>
-            <button onClick={() => { goJournal(); setDrawerOpen(false); }} className={`${navRow(false)} hidden lg:flex`}>
-                <FiCalendar size={15} className="shrink-0 text-gray-400" />
-                <span className="flex-1">일일업무</span>
+            <button onClick={goJournal} className={`${navRow(inJournal)} hidden lg:flex`}>
+                <FiCalendar size={15} className="shrink-0 text-emerald-400" />
+                <span className="flex-1">일지</span>
             </button>
             <div className="hidden pb-1 pt-2 lg:block"><div className="border-t border-gray-800" /></div>
-            <button onClick={() => { selectFolder(null); setHiddenView(false); }} className={navRow(section === 'list' && folder === null && !favoritesOnly && !hiddenView)}>
+            <button onClick={() => { selectFolder(null); setHiddenView(false); }} className={navRow(isList && folder === null && !favoritesOnly && !hiddenView)}>
                 <FiList size={15} className="shrink-0 text-gray-400" />
                 <span className="flex-1">전체</span>
                 <span className="text-xs text-gray-500">{scoped.length}</span>
@@ -785,7 +907,7 @@ const MemoPage: React.FC = () => {
                     className={navRow(hiddenView)}
                 >
                     <FiEyeOff size={15} className="shrink-0 text-gray-400" />
-                    <span className="flex-1">숨긴 글</span>
+                    <span className="flex-1">보관함</span>
                     <span className="text-xs text-gray-500">{hiddenCount}</span>
                 </button>
             )}
@@ -799,6 +921,22 @@ const MemoPage: React.FC = () => {
                 <span className="text-xs text-gray-500">{unfiledCount}</span>
             </button>
 
+            {savedViews.length > 0 && (
+                <>
+                    <div className="px-2 pb-1 pt-4 text-xs font-medium text-gray-500">저장된 보기</div>
+                    {savedViews.map(v => (
+                        <div key={v.id} className="group flex items-center">
+                            <button onClick={() => { applyView(v); setDrawerOpen(false); }} className={`${navRow(false)} min-w-0 flex-1`}>
+                                <FiSearch size={14} className="shrink-0 text-gray-500" />
+                                <span className="min-w-0 flex-1 truncate">{v.name}</span>
+                            </button>
+                            <button onClick={() => removeView(v)} aria-label={`${v.name} 보기 지우기`} className="rounded-lg p-1.5 text-gray-600 opacity-60 hover:text-gray-300 group-hover:opacity-100">
+                                <FiX size={13} />
+                            </button>
+                        </div>
+                    ))}
+                </>
+            )}
             <div className="flex items-center justify-between px-2 pb-1 pt-4">
                 <span className="text-xs font-medium text-gray-500">폴더</span>
                 {canManage && (
@@ -837,10 +975,7 @@ const MemoPage: React.FC = () => {
     );
 
  
-    const homeMemos = useMemo(() => memos.filter(m => !m.isHidden), [memos]);
-    const dailyFolderPath = useMemo(() => folderPaths.find(isDaily), [folderMap, memos]); // eslint-disable-line react-hooks/exhaustive-deps
-    const inJournal = section === 'list' && tab === 'todos' && !!folder && !!dailyFolderPath && (folder === dailyFolderPath || folder.startsWith(dailyFolderPath + '/'));
-    const isHome = section === 'home';
+    const homeMemos = useMemo(() => memos.filter(m => !m.isHidden && m.kind !== 'journal'), [memos]);
     const panelOpen = wide && !!openItems.primary && !!allByUid.get(openItems.primary);
     const splitOpen = panelOpen && !!openItems.secondary;
 
@@ -857,7 +992,7 @@ const MemoPage: React.FC = () => {
                             <button onClick={() => setEditingUid(editing ? null : uid)} title={editing ? '보기로 돌아가기' : '바로 고치기 (자동 저장)'} className={`${iconBtn} flex items-center gap-1 text-xs`}>
                                 {editing ? <FiEye size={15} /> : <FiEdit2 size={15} />} {editing ? '보기' : '고치기'}
                             </button>
-                            <button onClick={() => setEditor({memo: m, kind: m.kind})} title="전체 편집 화면" aria-label="전체 편집 화면" className={iconBtn}>
+                            <button onClick={() => m.kind !== 'journal' && setEditor({memo: m, kind: m.kind})} title="전체 편집 화면" aria-label="전체 편집 화면" className={iconBtn}>
                                 <FiMaximize2 size={15} />
                             </button>
                         </>
@@ -884,7 +1019,9 @@ const MemoPage: React.FC = () => {
 
     const switcherActions: SwitcherAction[] = [
         {id: 'home', label: '홈으로', run: () => setSection('home')},
-        {id: 'daily', label: '오늘 일일업무', hint: '일지', run: openDaily},
+        {id: 'journal', label: '오늘 일지', hint: '업무 기록', run: goJournal},
+        {id: 'daily', label: '오늘 일일업무 (할일)', run: openDaily},
+        ...savedViews.map(v => ({id: `view:${v.id}`, label: v.name, hint: '저장된 보기', run: () => applyView(v)})),
         {id: 'new-memo', label: '새 메모 쓰기', run: () => openNew('memo')},
         {id: 'new-todo', label: '새 할일 쓰기', run: () => openNew('todo')},
         {id: 'new-link', label: '링크 추가', run: () => setLinkDialog(true)},
@@ -903,8 +1040,8 @@ const MemoPage: React.FC = () => {
             <header ref={headerRef} className="sticky top-0 z-30 border-b border-gray-800 bg-gray-900/95 pt-[env(safe-area-inset-top)] backdrop-blur">
                 <div className={`mx-auto max-w-3xl space-y-2 px-4 py-2 lg:px-6 ${panelOpen ? 'lg:max-w-[1800px]' : 'lg:max-w-7xl'}`}>
                     <div className="flex flex-wrap items-center gap-2">
-                        <h1 className={isHome ? 'order-1 flex-1 text-lg font-semibold text-gray-100 lg:w-72 lg:flex-none' : 'sr-only'}>{isHome ? '홈' : '메모'}</h1>
-                        <div className={`order-1 flex-1 rounded-lg bg-gray-800 p-0.5 text-sm lg:w-72 lg:flex-none ${isHome ? 'hidden' : 'flex'}`}>
+                        <h1 className={!isList ? 'order-1 flex-1 text-lg font-semibold text-gray-100 lg:w-72 lg:flex-none' : 'sr-only'}>{isHome ? '홈' : inJournal ? '일지' : '메모'}</h1>
+                        <div className={`order-1 flex-1 rounded-lg bg-gray-800 p-0.5 text-sm lg:w-72 lg:flex-none ${!isList ? 'hidden' : 'flex'}`}>
                             {TABS.map(t => (
                                 <button
                                     key={t.id}
@@ -916,7 +1053,7 @@ const MemoPage: React.FC = () => {
                                 </button>
                             ))}
                         </div>
-                        <label className={`order-3 w-full items-center gap-2 rounded-lg bg-gray-800 px-3 lg:order-2 lg:flex lg:w-auto lg:flex-1 ${isHome ? 'hidden' : 'flex'}`}>
+                        <label className={`order-3 w-full items-center gap-2 rounded-lg bg-gray-800 px-3 lg:order-2 lg:flex lg:w-auto lg:flex-1 ${!isList ? 'hidden' : 'flex'}`}>
                             <FiSearch className="shrink-0 text-gray-500" />
                             <input
                                 type="search"
@@ -924,7 +1061,7 @@ const MemoPage: React.FC = () => {
                                 value={query}
                                 onChange={e => {
                                     setQuery(e.target.value);
-                                    if (isHome) goList(tab);
+                                    if (!isList) goList(tab);
                                 }}
                                 placeholder="제목, 내용, 댓글 검색"
                                 enterKeyHint="search"
@@ -959,7 +1096,7 @@ const MemoPage: React.FC = () => {
                     </div>
 
                     {/* 모바일: 전체 · 즐겨찾기 · 폴더 (PC는 왼쪽 사이드바) */}
-                    {!isHome && <>
+                    {isList && <>
                     <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] lg:hidden [&::-webkit-scrollbar]:hidden">
                         <button onClick={() => { setFolder(null); setFavoritesOnly(false); setHiddenView(false); }} className={chip(folder === null && !favoritesOnly && !hiddenView)}>
                             전체 {scopedAll.length - hiddenCount}
@@ -969,7 +1106,7 @@ const MemoPage: React.FC = () => {
                         </button>
                         {(hiddenCount > 0 || hiddenView) && (
                             <button onClick={() => setHiddenView(v => !v)} className={chip(hiddenView)}>
-                                <FiEyeOff size={14} /> 숨김 {hiddenCount}
+                                <FiEyeOff size={14} /> 보관 {hiddenCount}
                             </button>
                         )}
                         <button onClick={() => setDrawerOpen(true)} className={`${chip(folder !== null)} max-w-[55%]`}>
@@ -996,14 +1133,19 @@ const MemoPage: React.FC = () => {
                         <div className="flex items-center gap-2 text-sm">
                             <span className="min-w-0 flex-1 truncate text-gray-500">
                                 <span className="hidden lg:inline">
-                                    {hiddenView ? '숨긴 글 · ' : ''}
+                                    {hiddenView ? '보관함 · ' : ''}
                                     {favoritesOnly ? '고정 · ' : ''}
                                     {folder === null ? '전체' : folder === '' ? '정리 안 된 기록' : pathLabel(folder)} ·{' '}
                                 </span>
                                 {visible.length}개
                             </span>
-                            {!isHome && (
+                            {isList && (
                                 <>
+                                    {hasFilter && !hiddenView && (
+                                        <button onClick={saveCurrentView} title="지금 조건을 이름 붙여 저장" className="shrink-0 rounded-lg bg-gray-800 px-2 py-1.5 text-gray-200">
+                                            보기 저장
+                                        </button>
+                                    )}
                                     <select
                                         value={sortKey}
                                         onChange={e => updateSettings(s => ({...s, sort: {...s.sort, [kind]: {...s.sort[kind], key: e.target.value as SortKey}}}))}
@@ -1083,6 +1225,26 @@ const MemoPage: React.FC = () => {
                 <main className={`mx-auto min-w-0 max-w-3xl flex-1 px-4 pb-32 pt-4 lg:mx-0 lg:max-w-none lg:px-0 ${splitOpen ? 'lg:hidden' : ''}`}>
                     {loading ? (
                         <p className="py-10 text-center text-gray-500">불러오는 중…</p>
+                    ) : inJournal ? (
+                        <JournalView
+                            date={journalDate}
+                            journals={journals}
+                            items={homeMemos}
+                            dailyTodo={dailyOn(journalDate)}
+                            highlightEntry={highlightEntry}
+                            onDate={d => {
+                                setJournalDate(d);
+                                setHighlightEntry(undefined);
+                            }}
+                            onAdd={async c => { await addEntry(journalDate, c); }}
+                            onUpdate={updateEntry}
+                            onDelete={deleteEntry}
+                            onExtract={(journal, entry) => setExtractTarget({journal, entry})}
+                            onCopyLink={copyEntryLink}
+                            onCreateMention={createMention}
+                            onOpen={(m, split) => openItem(m, split)}
+                            onOpenDaily={() => openNew('todo', DAILY)}
+                        />
                     ) : isHome ? (
                         <HomeView
                             memos={homeMemos}
@@ -1100,6 +1262,8 @@ const MemoPage: React.FC = () => {
                             onOpenPlace={p => goList('all', p.path)}
                             onOpenInbox={() => goList('all', '')}
                             onOpenDaily={openDaily}
+                            todayEntries={journalsOn(journals, todayStr()).flatMap(j => j.entries ?? []).sort((a, b) => a.time.localeCompare(b.time))}
+                            onOpenJournal={goJournal}
                             onEditPins={() => setPinPick(true)}
                             onUnpinPlace={p => togglePin(p.path)}
                             onAddLink={() => setLinkDialog(true)}
@@ -1119,7 +1283,7 @@ const MemoPage: React.FC = () => {
                         <>
                             {hiddenMatches > 0 && (
                                 <button onClick={() => setHiddenView(true)} className="mb-3 flex items-center gap-1.5 text-sm text-gray-400 hover:text-gray-200">
-                                    <FiEyeOff size={14} /> 숨긴 글에서 {hiddenMatches}개 더 찾음 · 보기
+                                    <FiEyeOff size={14} /> 보관함에서 {hiddenMatches}개 더 찾음 · 보기
                                 </button>
                             )}
                             <div className={`grid grid-cols-1 items-start ${compact ? 'gap-2' : 'gap-3'} ${!compact && settings.pcColumns === 2 ? 'xl:grid-cols-2' : ''}`}>
@@ -1148,7 +1312,7 @@ const MemoPage: React.FC = () => {
                             조건에 맞는 글이 없습니다.
                             {hiddenMatches > 0 && (
                                 <button onClick={() => setHiddenView(true)} className="mt-3 block w-full text-gray-300">
-                                    숨긴 글에서 {hiddenMatches}개 찾음 · 보기
+                                    보관함에서 {hiddenMatches}개 찾음 · 보기
                                 </button>
                             )}
                             <button onClick={clearFilters} className="mt-3 block w-full text-emerald-400">필터 모두 해제</button>
@@ -1209,7 +1373,7 @@ const MemoPage: React.FC = () => {
                             className="flex shrink-0 items-center gap-1.5 rounded-lg bg-gray-800 px-2.5 py-1.5 text-gray-100 disabled:opacity-40"
                         >
                             {hiddenView ? <FiEye className="hidden sm:block" /> : <FiEyeOff className="hidden sm:block" />}
-                            {hiddenView ? '해제' : '숨김'}
+                            {hiddenView ? '해제' : '보관'}
                         </button>
                         <button
                             onClick={deleteSelected}
@@ -1223,7 +1387,7 @@ const MemoPage: React.FC = () => {
                         </button>
                     </div>
                 </div>
-            ) : isHome ? null : (
+            ) : !isList ? null : (
                 <>
                     {/* 새 글 버튼: 누르면 종류 선택 */}
                     {fabOpen && <div className="fixed inset-0 z-20 bg-black/40" onClick={() => setFabOpen(false)} />}
@@ -1267,7 +1431,7 @@ const MemoPage: React.FC = () => {
                     <div className="mx-auto grid max-w-3xl grid-cols-4">
                         {[
                             {id: 'home', label: '홈', icon: <FiHome size={20} />, active: isHome, onClick: () => { setSection('home'); window.scrollTo({top: 0}); }},
-                            {id: 'list', label: '자리', icon: <FiFolder size={20} />, active: section === 'list' && !inJournal, onClick: () => goList(tab === 'images' ? 'images' : tab, inJournal ? null : folder)},
+                            {id: 'list', label: '자리', icon: <FiFolder size={20} />, active: isList, onClick: () => goList(tab, folder)},
                             {id: 'journal', label: '일지', icon: <FiCalendar size={20} />, active: inJournal, onClick: goJournal},
                             {id: 'search', label: '찾기', icon: <FiSearch size={20} />, active: switcher, onClick: () => setSwitcher(true)},
                         ].map(b => (
@@ -1291,6 +1455,20 @@ const MemoPage: React.FC = () => {
                     onConfirm={dest => {
                         setPinPick(false);
                         if (dest && !isPinned(dest)) togglePin(dest);
+                    }}
+                />
+            )}
+            {extractTarget && (
+                <FolderPicker
+                    title={`'${entryHead(extractTarget.entry.content, 20)}' 메모로 꺼내기 — 둘 자리`}
+                    folders={folderPaths}
+                    rootLabel="정리 안 된 기록"
+                    confirmLabel="꺼내기"
+                    onClose={() => setExtractTarget(null)}
+                    onConfirm={dest => {
+                        const t = extractTarget;
+                        setExtractTarget(null);
+                        extractEntry(t.journal, t.entry, dest);
                     }}
                 />
             )}

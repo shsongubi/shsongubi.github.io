@@ -1,5 +1,6 @@
 import type {Memo, MemoImage, MemoKind} from '../types/memo';
 import {collectFolders, isInside, movePath, normalizePath, parentPath} from '../utils/folders';
+import {mergeJournal} from '../utils/journal';
 import {foldTags} from '../utils/legacy';
 import {
     createVaultRecord, fromB64, openBytes, openJSON, sealBytes, sealJSON, setOpened, toB64, tryOpen, type VaultRecord,
@@ -320,6 +321,8 @@ export async function importData(memos: Memo[], images: MemoImage[], mode: 'merg
             memo = foldTags(memo);
             if (mode === 'replace') {
                 ms.put(forPut(memo));
+            } else if (local && local.kind === 'journal' && memo.kind === 'journal') {
+                ms.put(mergeJournal(local, memo)); // 일지는 양쪽 기록을 합친다
             } else if (local) {
                 if (memo.updatedAt <= local.updatedAt) continue; // 기기에 있는 쪽이 최신
                 ms.put({...memo, id: local.id});

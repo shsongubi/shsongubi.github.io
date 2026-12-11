@@ -1,10 +1,12 @@
 import React, {useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {MdDragIndicator} from 'react-icons/md';
 import {
-    FiCheck, FiCheckSquare, FiChevronRight, FiCopy, FiEdit2, FiEye, FiEyeOff, FiFileText, FiFolder, FiLink, FiLock, FiMessageCircle, FiMoreHorizontal, FiStar,
+    FiCalendar, FiCheck, FiCheckSquare, FiChevronRight, FiCopy, FiEdit2, FiEye, FiEyeOff, FiFileText, FiFolder, FiLink, FiLock, FiMessageCircle, FiMoreHorizontal, FiStar,
     FiTrash2, FiUnlock,
 } from 'react-icons/fi';
 import type {Memo} from '../types/memo';
+import {type EntryRef, shortDate} from '../utils/journal';
+import {stripRefs} from '../utils/links';
 import {formatDate} from '../utils/format';
 import {pathLabel} from '../utils/folders';
 import {categoryChip, categoryIcon} from '../utils/presets';
@@ -43,7 +45,62 @@ interface Props {
     onToggleLock?: (memo: Memo) => void;        // 비밀번호로 잠그기 / 잠금 해제(보호 끄기)
     onUnlockRequest?: () => void;               // 잠긴 채 보이는 글의 '잠금 풀기'
     onOpenTodo?: (todoId: number) => void;
+    // 업무 일지: 이 글을 @로 언급한 기록
+    journalRefs?: EntryRef[];
+    onOpenEntry?: (ref: EntryRef) => void;
+    onAddJournal?: (memo: Memo, content: string) => Promise<void>;
 }
+
+/** '기록' 칸의 일지 부분: 이 글을 언급한 일지 기록 + 여기서 바로 오늘 일지에 쓰기 */
+const JournalRecords: React.FC<{memo: Memo; refs: EntryRef[]; onOpen?: (r: EntryRef) => void; onAdd?: (memo: Memo, content: string) => Promise<void>}> = ({memo, refs, onOpen, onAdd}) => {
+    const [text, setText] = useState('');
+    const [all, setAll] = useState(false);
+    const shown = all ? refs : refs.slice(0, 5);
+    const submit = async () => {
+        if (!text.trim() || !onAdd) return;
+        await onAdd(memo, text);
+        setText('');
+    };
+    return (
+        <div className="mt-3 space-y-2">
+            {onAdd && (
+                <form
+                    onSubmit={e => {
+                        e.preventDefault();
+                        submit();
+                    }}
+                    className="flex items-center gap-2 rounded-lg bg-gray-900/70 px-3 py-1.5 ring-1 ring-gray-700 focus-within:ring-emerald-600"
+                >
+                    <FiCalendar className="shrink-0 text-emerald-400" size={14} />
+                    <input
+                        value={text}
+                        onChange={e => setText(e.target.value)}
+                        placeholder="오늘 일지에 기록 (이 글과 연결됨)"
+                        aria-label="오늘 일지에 기록"
+                        enterKeyHint="send"
+                        className="min-w-0 flex-1 bg-transparent py-1 text-base outline-none placeholder:text-gray-500 sm:text-sm"
+                    />
+                    <button type="submit" disabled={!text.trim()} className="shrink-0 rounded-md bg-emerald-700 px-2.5 py-1 text-xs text-white disabled:opacity-40">기록</button>
+                </form>
+            )}
+            {refs.length > 0 && (
+                <ul className="space-y-1">
+                    {shown.map(r => (
+                        <li key={r.entry.id}>
+                            <button onClick={() => onOpen?.(r)} className="flex w-full gap-2.5 rounded-lg bg-gray-900/50 px-3 py-2 text-left text-sm hover:bg-gray-900">
+                                <span className="shrink-0 text-xs leading-5 text-emerald-300/80">📅 {r.journal.journalDate ? shortDate(r.journal.journalDate) : ''} {r.entry.time}</span>
+                                <span className="min-w-0 flex-1 text-gray-300 [overflow-wrap:anywhere]">{stripRefs(r.entry.content).replace(`@${memo.title}`, '').replace(/\s+/g, ' ').trim() || '기록'}</span>
+                            </button>
+                        </li>
+                    ))}
+                    {refs.length > 5 && !all && (
+                        <li><button onClick={() => setAll(true)} className="px-1 text-xs text-gray-400 hover:text-gray-200">일지 기록 {refs.length - 5}개 더 보기</button></li>
+                    )}
+                </ul>
+            )}
+        </div>
+    );
+};
 
 const SelectBox: React.FC<{checked: boolean; label: string; onChange: () => void}> = ({checked, label, onChange}) => (
     <button
@@ -64,7 +121,7 @@ const MemoCard: React.FC<Props> = ({
     memo, highlight, compact = false, commentPageSize, selectable, selected = false, onToggleSelect, onDragHandleStart,
     onEdit, onDelete, onMove, onToggleHidden, onToggleFavorite, onCategoryClick,
     onAddComment, onEditComment, onDeleteComment, onUpdateContent, onCopyReport, backlinks = [], onOpenTodo,
-    refBacklinks = [], focusCommentId, onCopyLink, onToggleLock, onUnlockRequest,
+    refBacklinks = [], focusCommentId, onCopyLink, onToggleLock, onUnlockRequest, journalRefs = [], onOpenEntry, onAddJournal,
 }) => {
     const linkApi = useContext(MemoLinkContext);
     const isTodo = memo.kind === 'todo';
@@ -102,7 +159,7 @@ const MemoCard: React.FC<Props> = ({
             )}
             {memo.isHidden && (
                 <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-gray-700 px-1.5 py-0.5 align-middle text-[11px] font-normal text-gray-400">
-                    <FiEyeOff size={11} /> 숨김
+                    <FiEyeOff size={11} /> 보관
                 </span>
             )}
         </>
@@ -174,8 +231,8 @@ const MemoCard: React.FC<Props> = ({
         ...(onCopyLink ? [{label: '링크 복사', icon: <FiLink />, onClick: () => onCopyLink(memo)}] : []),
         {label: '폴더 이동', icon: <FiFolder />, onClick: () => onMove(memo)},
         memo.isHidden
-            ? {label: '숨김 해제', icon: <FiEye />, onClick: () => onToggleHidden(memo)}
-            : {label: '숨기기', icon: <FiEyeOff />, onClick: () => onToggleHidden(memo)},
+            ? {label: '보관 해제', icon: <FiEye />, onClick: () => onToggleHidden(memo)}
+            : {label: '보관하기', icon: <FiEyeOff />, onClick: () => onToggleHidden(memo)},
         ...(isTodo ? [{label: '보고용 텍스트 복사', icon: <FiCopy />, onClick: () => onCopyReport(memo)}] : []),
         ...(onToggleLock && !memo.isSealed
             ? [memo.isLocked
@@ -229,7 +286,7 @@ const MemoCard: React.FC<Props> = ({
                     <FiLock className="shrink-0 text-violet-300" />
                     <h2 className="min-w-0 flex-1 truncate font-semibold text-gray-300">
                         잠긴 {memo.kind === 'todo' ? '할일' : '글'}
-                        {memo.isHidden && <span className="ml-2 text-xs font-normal text-gray-500">숨김</span>}
+                        {memo.isHidden && <span className="ml-2 text-xs font-normal text-gray-500">보관</span>}
                     </h2>
                     {memo.category && <span className="hidden max-w-[40%] truncate text-xs text-gray-500 sm:block">{pathLabel(memo.category)}</span>}
                     {!compact && (
@@ -361,7 +418,7 @@ const MemoCard: React.FC<Props> = ({
                     aria-expanded={showComments}
                     className={`flex items-center gap-1 rounded-full px-2.5 py-1.5 text-sm ${showComments ? 'bg-gray-700 text-gray-100' : 'text-gray-400 hover:bg-gray-700'}`}
                 >
-                    <FiMessageCircle size={16} /> 댓글 {memo.comments.length || ''}
+                    <FiMessageCircle size={16} /> 기록 {memo.comments.length + journalRefs.length || ''}
                 </button>
                 <button onClick={() => onEdit(memo)} aria-label="수정" className="rounded-full p-2 text-gray-400 hover:bg-gray-700">
                     <FiEdit2 size={17} />
@@ -369,6 +426,9 @@ const MemoCard: React.FC<Props> = ({
                 {moreMenu}
             </footer>
 
+            {showComments && (onAddJournal || journalRefs.length > 0) && (
+                <JournalRecords memo={memo} refs={journalRefs} onOpen={onOpenEntry} onAdd={onAddJournal} />
+            )}
             {showComments && (
                 <MemoComments
                     comments={memo.comments}
