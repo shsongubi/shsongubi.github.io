@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>울산 여행 지도 데모</title>
+<meta name="claude:search" content="여행 장소를 일차별 순서대로 지도에 잇고, 장소를 누르면 이전 장소나 현재 위치에서 그 장소까지의 구간을 강조하는 지도 데모입니다. 구간별 거리와 예상 시간, 순서 바꾸기, 다녀옴 표시, T맵 길안내 링크를 시험할 수 있습니다. 어두운 화면의 여행 일정표·경로 지도입니다.">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{color-scheme:dark;--bg:#111827;--panel:#0b111c;--card:#1f2937;--line:#273244;--ink:#e5e7eb;--mute:#9ca3af;--acc:#10b981;--acc2:#34d399;--day2:#fb923c;--me:#60a5fa}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Noto Sans KR",system-ui,-apple-system,sans-serif;overflow-x:clip}
+button{font:inherit;color:inherit;cursor:pointer}a{color:inherit}
+:focus-visible{outline:2px solid var(--acc2);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+.top h1{margin:0;font-size:18px;font-weight:800}.top small{color:var(--mute);font-size:13px}
+.top .demo{margin-left:auto;font-size:12px;color:var(--mute);border:1px solid var(--line);border-radius:999px;padding:2px 10px}
+.layout{display:grid;grid-template-rows:minmax(300px,46vh) auto}
+@media(min-width:900px){.layout{grid-template-columns:minmax(0,1.5fr) minmax(360px,1fr);grid-template-rows:none;height:calc(100dvh - 53px)}.side{overflow-y:auto}}
+#map{background:#0e1a1f;background-image:linear-gradient(#16262c 1px,transparent 1px),linear-gradient(90deg,#16262c 1px,transparent 1px);background-size:40px 40px}
+.leaflet-container{font:inherit}
+.nomap{position:absolute;left:10px;bottom:10px;z-index:500;background:#0b111ccc;border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:12px;color:var(--mute);max-width:70%;display:none}
+.mk{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px;color:#fff;box-shadow:0 2px 6px #0008;border:2px solid #0b111c}
+.mk.st{background:#374151}.mk.dim{opacity:.45}.mk.on{width:36px;height:36px;font-size:15px;border:3px solid #fff}.mk.done{background:#1f3a33!important;color:#6ee7b7}
+.mk.me{width:18px;height:18px;background:var(--me);border:3px solid #fff;box-shadow:0 0 0 8px #60a5fa40}
+</style>
+<header class="top"><h1>🧳 울산 여행</h1><small>7/30 – 7/31</small><span class="demo">예시 데이터</span></header>
+<div class="layout">
+  <div id="map" style="position:relative"><div class="nomap" id="nomap">이 미리보기에선 지도 바탕이 안 보여 격자 위에 그립니다</div></div>
+  <style>
+  .side{background:var(--panel);padding:12px 14px 28px;border-left:1px solid var(--line)}
+  .days{display:flex;gap:6px;flex-wrap:wrap}.days button{border:0;background:var(--card);border-radius:999px;padding:8px 14px;min-height:40px;color:var(--mute)}
+  .days button[aria-pressed=true]{background:var(--acc);color:#fff;font-weight:700}
+  .sum{display:flex;gap:14px;flex-wrap:wrap;margin:12px 2px 6px;color:var(--mute);font-size:13px}.sum b{color:var(--ink);font-size:16px}
+  .note{font-size:12px;color:#6b7280;margin:0 2px 8px}
+  .stop{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 8px;border-radius:12px;border:1px solid transparent;width:100%;text-align:left;background:none}
+  .stop:hover{background:#151d2b}.stop.on{background:#0f2a20;border-color:#065f46}
+  .stop .n{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px;color:#fff}
+  .stop b{display:block;font-weight:600}.stop small{display:block;color:var(--mute);font-size:12.5px}
+  .stop time{color:var(--mute);font-size:12.5px;margin-right:4px}.stop.done b{color:#6b7280;text-decoration:line-through}
+  .ord{display:flex;flex-direction:column;gap:2px}.ord span{border-radius:6px;padding:0 7px;color:var(--mute);font-size:12px;line-height:20px;background:#111827}
+  .leg{margin-left:22px;padding:2px 0 2px 16px;border-left:2px dotted #374151;font-size:12.5px;color:#6b7280}
+  .leg.hot{border-left:3px solid var(--acc2);color:var(--acc2);font-weight:700}
+  </style>
+  <aside class="side">
+    <div class="days" id="days"></div>
+    <div class="sum" id="sum"></div>
+    <p class="note">거리·시간은 직선거리로 어림한 값입니다. 실제 도로 경로는 TMAP 경로 API를 연결하면 바뀝니다. 위치는 대략적인 예시입니다.</p>
+    <div id="card"></div>
+    <div id="list" style="margin-top:6px"></div>
+  </aside>
+</div>
+<style>
+.pcard{background:var(--card);border-radius:16px;padding:14px;margin:6px 0 12px}
+.pcard h2{margin:0;font-size:17px}.pcard .meta{color:var(--mute);font-size:13px;margin-top:2px}
+.seg{display:grid;grid-template-columns:1fr 1fr;background:var(--panel);border-radius:10px;padding:3px;margin:10px 0}
+.seg button{border:0;background:none;border-radius:8px;padding:9px 4px;min-height:40px;color:var(--mute);font-size:13.5px}
+.seg button[aria-pressed=true]{background:var(--card);color:#fff;font-weight:700;box-shadow:0 0 0 1px #374151 inset}
+.dist{font-weight:800;font-size:16px;color:var(--acc2)}.dist.me{color:#93c5fd}
+.memo{color:#d1d5db;font-size:13.5px;margin-top:4px}
+.go{display:block;text-align:center;text-decoration:none;background:#0fa968;color:#fff;font-weight:800;border-radius:12px;padding:12px;margin-top:12px;font-size:16px}
+.row{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}.row a,.row button{flex:1 1 0;text-align:center;text-decoration:none;border:1px solid #374151;background:#111827;border-radius:10px;padding:9px 4px;min-height:40px;font-size:13px;color:#d1d5db;white-space:nowrap}
+.url{font:11.5px/1.4 ui-monospace,monospace;color:#6b7280;margin-top:8px;overflow-wrap:anywhere}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#f3f4f6;color:#111827;border-radius:999px;padding:8px 16px;font-size:14px;z-index:1000;display:none}
+.hint{font-size:12.5px;color:#93c5fd;margin-top:6px}
+</style>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+// ── 예시 데이터 (위치는 대략) ─────────────────────────
+const ORIGIN = {name: '울산역', lat: 35.5513, lng: 129.1386, memo: '여행 출발지 · KTX 도착'};
+const DATA = [
+  {day: 1, color: '#10b981', start: ORIGIN, stops: [
+    {id: 'a', time: '11:00', name: '자수정동굴나라', lat: 35.5450, lng: 129.0880, memo: '무료 주차 · 관람 1시간'},
+    {id: 'b', time: '13:30', name: '쭈불당 울산시청점', lat: 35.5410, lng: 129.3105, memo: '점심 예약 · 쭈꾸미 / 피자', parking: {name: '울산시청 주차장', lat: 35.5392, lng: 129.3120, memo: '주차 후 도보 4분'}},
+    {id: 'c', time: '15:00', name: '울산시립미술관', lat: 35.5553, lng: 129.3200, memo: '전시 「가장 완벽한 환영」 · 입장료 15,000원'},
+    {id: 'd', time: '18:00', name: '아트인마이다이어리', lat: 35.5530, lng: 129.3235, memo: '숙소 · 2일차 출발지'},
+  ]},
+  {day: 2, color: '#fb923c', start: null, stops: [
+    {id: 'e', time: '10:00', name: '태화강 국가정원', lat: 35.5482, lng: 129.2990, memo: '십리대숲 산책 1시간'},
+    {id: 'f', time: '12:30', name: '장생포 고래문화마을', lat: 35.5008, lng: 129.3830, memo: '점심 · 고래박물관'},
+    {id: 'g', time: '15:00', name: '대왕암공원', lat: 35.4937, lng: 129.4387, memo: '출렁다리 · 주차 유료'},
+  ]},
+];
+const KEY = 'tripdemo.v1';
+
+// ── 상태 ─────────────────────────────────────────
+let st = {day: 1, active: null, from: 'prev', done: {}, order: {}, me: null};
+try { Object.assign(st, JSON.parse(localStorage.getItem(KEY) || '{}'), {me: null}); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({...st, me: null})); } catch (e) {} };
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const $ = id => document.getElementById(id);
+const toast = t => { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => el.style.display = 'none', 1800); };
+
+/** 일차별 장소 (순서 바꾼 것 반영), 출발지 = 1일차 지정 / 이후 전날 마지막 장소 */
+const dayInfo = d => {
+  const D = DATA.find(x => x.day === d);
+  const ids = st.order[d] || D.stops.map(s => s.id);
+  const stops = ids.map(id => D.stops.find(s => s.id === id)).filter(Boolean);
+  let start = D.start;
+  if (!start) { const prev = dayInfo(d - 1).stops; start = prev[prev.length - 1]; }
+  return {...D, stops, start};
+};
+
+// 직선거리 × 1.3으로 도로 거리 어림, 평균 45km/h
+const R = 6371;
+const km = (a, b) => { const r = x => x * Math.PI / 180, dLa = r(b.lat - a.lat), dLo = r(b.lng - a.lng);
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)) * 1.3; };
+const legText = (a, b) => { const k = km(a, b), m = Math.max(3, Math.round(k / 45 * 60 + 3));
+  return `${k < 10 ? k.toFixed(1) : Math.round(k)}km · 약 ${m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분`}`; };
+
+// T맵 링크: 좌표 있으면 길안내, 이름 검색은 보조
+const tmapRoute = p => `tmap://route?rGoName=${encodeURIComponent(p.name)}&rGoX=${p.lng}&rGoY=${p.lat}`;
+const tmapSearch = p => `tmap://search?name=${encodeURIComponent(p.name)}`;
+const kakaoWeb = p => `https://map.kakao.com/link/to/${encodeURIComponent(p.name)},${p.lat},${p.lng}`;
+
+// ── 지도 ─────────────────────────────────────────
+const map = L.map('map', {zoomControl: true, attributionControl: true});
+const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: '© OpenStreetMap'});
+let tileErr = 0;
+tiles.on('tileerror', () => { if (++tileErr === 3) $('nomap').style.display = 'block'; });
+tiles.addTo(map);
+const layer = L.layerGroup().addTo(map);
+const icon = (cls, txt, color) => L.divIcon({className: '', iconSize: null, html: `<div class="mk ${cls}" style="${color ? `background:${color}` : ''}">${txt}</div>`});
+
+map.on('click', e => {
+  if (st.from !== 'me' || !st.active) return;
+  st.me = {lat: e.latlng.lat, lng: e.latlng.lng, name: '현재 위치'}; render();
+});
+
+function draw(fit) {
+  layer.clearLayers();
+  const cur = dayInfo(st.day);
+  const all = DATA.map(d => dayInfo(d.day));
+  const activeIdx = cur.stops.findIndex(s => s.id === st.active);
+  // 다른 일차는 흐리게
+  all.filter(d => d.day !== st.day).forEach(d => {
+    L.polyline([d.start, ...d.stops].map(p => [p.lat, p.lng]), {color: d.color, weight: 2, opacity: .25, dashArray: '4 6'}).addTo(layer);
+  });
+  const pts = [cur.start, ...cur.stops];
+  L.polyline(pts.map(p => [p.lat, p.lng]), {color: cur.color, weight: activeIdx >= 0 ? 3 : 5, opacity: activeIdx >= 0 ? .35 : .9}).addTo(layer);
+  // 강조 구간
+  if (activeIdx >= 0) {
+    const to = cur.stops[activeIdx];
+    const from = st.from === 'me' ? st.me : pts[activeIdx];
+    if (from) L.polyline([[from.lat, from.lng], [to.lat, to.lng]], {color: st.from === 'me' ? '#60a5fa' : '#34d399', weight: 7, opacity: .95}).addTo(layer);
+    if (to.parking) L.polyline([[to.parking.lat, to.parking.lng], [to.lat, to.lng]], {color: '#e5e7eb', weight: 2, dashArray: '2 5'}).addTo(layer);
+    if (to.parking) L.marker([to.parking.lat, to.parking.lng], {icon: icon('st', 'P')}).addTo(layer);
+  }
+  L.marker([cur.start.lat, cur.start.lng], {icon: icon('st' + (activeIdx >= 0 && !(st.from === 'prev' && activeIdx === 0) ? ' dim' : ''), '출')})
+    .addTo(layer).on('click', () => toast(`출발지: ${cur.start.name}`));
+  cur.stops.forEach((s, i) => {
+    const on = s.id === st.active, prevOfActive = st.from === 'prev' && i === activeIdx - 1;
+    const cls = [on ? 'on' : '', st.done[s.id] ? 'done' : '', activeIdx >= 0 && !on && !prevOfActive ? 'dim' : ''].join(' ');
+    L.marker([s.lat, s.lng], {icon: icon(cls, st.done[s.id] ? '✓' : i + 1, cur.color), zIndexOffset: on ? 1000 : 0})
+      .addTo(layer).on('click', () => select(s.id));
+  });
+  if (st.me && st.from === 'me') L.marker([st.me.lat, st.me.lng], {icon: icon('me', '')}).addTo(layer);
+  if (fit) map.fitBounds(L.latLngBounds(pts.map(p => [p.lat, p.lng])), {padding: [40, 40], maxZoom: 14});
+}
+
+// ── 목록 · 카드 ───────────────────────────────────
+function render(fit) {
+  const cur = dayInfo(st.day);
+  $('days').innerHTML = DATA.map(d => `<button data-day="${d.day}" aria-pressed="${d.day === st.day}">${d.day}일차</button>`).join('');
+  const pts = [cur.start, ...cur.stops];
+  let tot = 0; for (let i = 1; i < pts.length; i++) tot += km(pts[i - 1], pts[i]);
+  const mins = Math.round(tot / 45 * 60 + 3 * cur.stops.length);
+  $('sum').innerHTML = `<span><b>${cur.stops.length}</b>곳</span><span>이동 <b>${Math.round(tot)}km</b></span><span>약 <b>${mins >= 60 ? `${Math.floor(mins / 60)}시간 ${mins % 60}분` : `${mins}분`}</b></span><span>출발 <b>${esc(cur.start.name)}</b></span>`;
+  const idx = cur.stops.findIndex(s => s.id === st.active);
+  $('list').innerHTML = [`<button class="stop" data-start><span class="n" style="background:#374151">출</span><span><b>${esc(cur.start.name)}</b><small>${st.day === 1 ? '여행 출발지' : '전날 마지막 장소에서 출발'}</small></span><span></span></button>`]
+    .concat(cur.stops.map((s, i) => `<div class="leg ${i === idx && st.from === 'prev' ? 'hot' : ''}">🚗 ${legText(pts[i], s)}</div>
+      <div style="display:flex;gap:4px;align-items:center">
+        <button class="stop ${s.id === st.active ? 'on' : ''} ${st.done[s.id] ? 'done' : ''}" data-id="${s.id}" aria-pressed="${s.id === st.active}">
+          <span class="n" style="background:${st.done[s.id] ? '#1f3a33' : cur.color}">${st.done[s.id] ? '✓' : i + 1}</span>
+          <span><b><time>${esc(s.time)}</time>${esc(s.name)}</b><small>${esc(s.memo)}</small></span><span></span>
+        </button>
+        <span class="ord"><button class="up" data-up="${s.id}" aria-label="${esc(s.name)} 위로" ${i === 0 ? 'disabled' : ''} style="border:0;background:#111827;border-radius:6px;min-width:36px;min-height:28px;color:#9ca3af">▲</button><button data-down="${s.id}" aria-label="${esc(s.name)} 아래로" ${i === cur.stops.length - 1 ? 'disabled' : ''} style="border:0;background:#111827;border-radius:6px;min-width:36px;min-height:28px;color:#9ca3af">▼</button></span>
+      </div>`)).join('');
+  // 카드
+  if (idx < 0) {
+    $('card').innerHTML = `<div class="pcard"><h2>장소를 눌러 보세요</h2><div class="meta">지도의 번호나 아래 목록을 누르면 이전 장소(또는 현재 위치)에서 그 장소까지의 구간만 강조되고 T맵 안내 버튼이 나옵니다.</div></div>`;
+  } else {
+    const s = cur.stops[idx], prev = pts[idx], next = cur.stops.slice(idx + 1).find(x => !st.done[x.id]);
+    const from = st.from === 'me' ? st.me : prev;
+    const target = s.parking || s;
+    $('card').innerHTML = `<div class="pcard">
+      <h2>${idx + 1} · ${esc(s.name)}</h2><div class="meta">${st.day}일차 ${esc(s.time)}</div>
+      <div class="seg"><button data-from="prev" aria-pressed="${st.from === 'prev'}">${idx === 0 ? '출발지' : `${idx}번`}에서</button><button data-from="me" aria-pressed="${st.from === 'me'}">📍 현재 위치에서</button></div>
+      ${from ? `<div class="dist ${st.from === 'me' ? 'me' : ''}">${st.from === 'me' ? '지금 여기서 ' : `${esc(prev.name)}에서 `}${legText(from, s)}</div>` : `<div class="hint">현재 위치를 찾는 중… 위치를 쓸 수 없으면 지도를 눌러 현재 위치를 정할 수 있습니다(데모).</div>`}
+      <div class="memo">${esc(s.memo)}${s.parking ? `<br>🅿️ ${esc(s.parking.name)} — ${esc(s.parking.memo)}` : ''}</div>
+      <a class="go" href="${tmapRoute(target)}">T맵으로 안내${s.parking ? ' (주차장)' : ''}</a>
+      <div class="row">
+        <a href="${tmapSearch(s)}">T맵에서 검색</a>
+        <a href="${kakaoWeb(s)}" target="_blank" rel="noopener">웹 지도</a>
+        <button data-copy="${esc(tmapRoute(target))}">링크 복사</button>
+      </div>
+      <div class="row"><button data-done="${s.id}">${st.done[s.id] ? '다녀옴 취소' : '다녀옴 ✓'}</button>${next ? `<button data-go="${next.id}">다음: ${esc(next.name)} ›</button>` : ''}</div>
+      <div class="url">${esc(tmapRoute(target))}</div>
+    </div>`;
+  }
+  draw(fit);
+  save();
+}
+
+function select(id) {
+  st.active = st.active === id ? null : id;
+  if (st.active && st.from === 'me' && !st.me) locate();
+  render();
+}
+
+function locate() {
+  if (!navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition(
+    p => { st.me = {lat: p.coords.latitude, lng: p.coords.longitude, name: '현재 위치'}; render(); },
+    () => toast('위치를 쓸 수 없어요. 지도를 눌러 현재 위치를 정하세요'),
+    {enableHighAccuracy: true, timeout: 8000},
+  );
+}
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.day) { st.day = +t.dataset.day; st.active = null; render(true); }
+  else if (t.dataset.id) select(t.dataset.id);
+  else if (t.hasAttribute('data-start')) { st.active = null; render(true); }
+  else if (t.dataset.from) { st.from = t.dataset.from; if (st.from === 'me' && !st.me) locate(); render(); }
+  else if (t.dataset.done) { st.done[t.dataset.done] = !st.done[t.dataset.done]; render(); }
+  else if (t.dataset.go) { st.active = t.dataset.go; render(); }
+  else if (t.dataset.up || t.dataset.down) {
+    const id = t.dataset.up || t.dataset.down, cur = dayInfo(st.day), ids = cur.stops.map(s => s.id), i = ids.indexOf(id), j = i + (t.dataset.up ? -1 : 1);
+    [ids[i], ids[j]] = [ids[j], ids[i]]; st.order[st.day] = ids; render();
+  }
+  else if (t.dataset.copy) {
+    navigator.clipboard?.writeText(t.dataset.copy).then(() => toast('T맵 링크를 복사했어요'), () => toast('복사하지 못했어요. 아래 주소를 길게 눌러 복사하세요'));
+  }
+});
+
+render(true);
+}
+</script>
+</body>
+</html>
