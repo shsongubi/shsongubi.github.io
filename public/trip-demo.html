@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>울산 여행 지도 데모</title>
-<meta name="claude:search" content="여행 장소를 일차별 순서대로 지도에 잇고, 장소를 누르면 이전 장소나 현재 위치에서 그 장소까지의 구간을 강조하는 지도 데모입니다. 이름 검색, 지도에서 찍기, 이름만 적기로 장소를 추가하고 일차·시각·메모·주차장을 정해 볼 수 있으며, T맵 길안내와 검색 링크를 시험할 수 있습니다. 어두운 화면의 여행 일정표·경로 지도입니다.">
+<meta name="claude:search" content="여행 장소를 일차별 순서대로 지도에 잇고, 장소를 누르면 이전 장소나 현재 위치에서 그 장소까지의 구간을 강조하는 지도 데모입니다. 이름 검색, 지도에서 찍기, 이름만 적기로 장소를 추가하고 일차·시각·메모와 주변 주차장(검색 또는 지도에서 찍기)을 정해 볼 수 있으며, T맵 길안내와 검색 링크를 시험할 수 있습니다. 어두운 화면의 여행 일정표·경로 지도입니다.">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
 :root{color-scheme:dark;--bg:#111827;--panel:#0b111c;--card:#1f2937;--line:#273244;--ink:#e5e7eb;--mute:#9ca3af;--acc:#10b981;--acc2:#34d399;--me:#60a5fa}
@@ -74,6 +74,7 @@ input,select,textarea{font:inherit;font-size:16px;color:var(--ink);background:#1
 .memo{color:#d1d5db;font-size:13.5px;margin-top:4px}
 .go{display:block;text-align:center;text-decoration:none;background:#0fa968;color:#fff;font-weight:800;border-radius:12px;padding:12px;margin-top:12px;font-size:16px;border:0;width:100%}
 .row{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}.row a,.row button{flex:1 1 0;text-align:center;text-decoration:none;border:1px solid #374151;background:#111827;border-radius:10px;padding:9px 4px;min-height:40px;font-size:13px;color:#d1d5db;white-space:nowrap}
+.row .go{background:#0fa968;border-color:#0fa968;color:#fff;font-weight:800;font-size:15px}
 .url{font:11.5px/1.4 ui-monospace,monospace;color:#6b7280;margin-top:8px;overflow-wrap:anywhere}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#f3f4f6;color:#111827;border-radius:999px;padding:8px 16px;font-size:14px;z-index:1000;display:none;max-width:90vw}
 .hint{font-size:12.5px;color:#93c5fd;margin-top:6px}
@@ -81,11 +82,15 @@ input,select,textarea{font:inherit;font-size:16px;color:var(--ink);background:#1
 .f .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .res{display:grid;gap:4px;margin-top:8px}.res button{display:grid;grid-template-columns:24px minmax(0,1fr);gap:8px;align-items:start;text-align:left;border:1px solid #374151;background:#111827;border-radius:10px;padding:8px 10px}
 .res button[aria-pressed=true]{border-color:#10b981;background:#0f2a20}
-.res .k{width:22px;height:22px;border-radius:50%;background:#6366f1;color:#fff;font-size:12px;font-weight:700;display:grid;place-items:center}
+.res .k{min-width:22px;height:22px;padding:0 4px;border-radius:50%;background:#6366f1;color:#fff;font-size:12px;font-weight:700;display:grid;place-items:center}
 .res small{display:block;color:var(--mute);font-size:12px}
 .pos{display:flex;gap:8px;align-items:center;background:#111827;border:1px dashed #374151;border-radius:10px;padding:8px 10px;font-size:13px}
 .pos.ok{border-style:solid;border-color:#065f46;color:#a7f3d0}.pos button{margin-left:auto;border:0;background:var(--card);border-radius:8px;padding:6px 10px;min-height:36px;font-size:12.5px;white-space:nowrap}
 .src{font-size:11.5px;color:#6b7280;margin-top:4px}
+.test{margin-top:10px;border-top:1px solid #374151;padding-top:8px}.test summary{cursor:pointer;color:var(--mute);font-size:13px;min-height:32px}
+.pbox{display:grid;gap:6px;background:#111827;border:1px dashed #374151;border-radius:10px;padding:10px}.pbox.ok{border-style:solid;border-color:#065f46}
+.pbox .lab{font-size:13px;color:var(--mute)}.pbox .lab b{color:#a7f3d0}
+.pbox .line{display:flex;gap:6px}.pbox .line button{flex:none;border:0;background:var(--card);border-radius:8px;padding:0 12px;min-height:40px;font-size:13px;white-space:nowrap}
 </style>
 <div class="toast" id="toast" role="status"></div>
 
@@ -127,6 +132,7 @@ let me = null;        // 현재 위치 (저장하지 않음)
 let draft = null;     // 장소 추가/수정 중인 내용
 let pick = null;      // 'place' | 'parking' | 'me' — 지도 누르기 모드
 let results = [];     // 검색 결과
+let presults = [];    // 주차장 검색 결과
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -147,7 +153,9 @@ const dur = m => m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분
 const legText = (a, b) => { const k = km(a, b); return `${k < 10 ? k.toFixed(1) : Math.round(k)}km · 약 ${dur(Math.max(3, Math.round(k / 45 * 60 + 3)))}`; };
 
 // T맵: 안드로이드는 goalname/goalx/goaly 형식이어야 목적지가 들어간다 (iOS도 동작)
-const tmapRoute = p => `tmap://route?referrer=com.skt.Tmap&goalname=${encodeURIComponent(p.name)}&goalx=${p.lng}&goaly=${p.lat}`;
+// 출발지(startname/startx/starty)를 함께 넘기면 T맵에 출발지가 채워진다 (공식 문서가 없는 형식이라 기기에서 확인 필요)
+const tmapRoute = (p, from) => `tmap://route?referrer=com.skt.Tmap${from ? `&startname=${encodeURIComponent(from.name)}&startx=${from.lng}&starty=${from.lat}` : ''}&goalname=${encodeURIComponent(p.name)}&goalx=${p.lng}&goaly=${p.lat}`;
+const walk = (a, b) => `도보 약 ${Math.max(1, Math.round(km(a, b) / 1.3 * 1.2 / 4.5 * 60))}분`;
 const tmapSearch = p => `tmap://search?name=${encodeURIComponent(p.name)}`;
 const kakaoWeb = p => has(p) ? `https://map.kakao.com/link/to/${encodeURIComponent(p.name)},${p.lat},${p.lng}` : `https://map.kakao.com/link/search/${encodeURIComponent(p.name)}`;
 
@@ -170,7 +178,7 @@ function setPick(mode, label) {
 map.on('click', e => {
   const ll = {lat: +e.latlng.lat.toFixed(6), lng: +e.latlng.lng.toFixed(6)};
   if (pick === 'place' && draft) { Object.assign(draft, ll, {src: '지도에서 찍음'}); setPick(null); render(); }
-  else if (pick === 'parking' && draft) { draft.parking = {name: draft.parking?.name || `${draft.name || '장소'} 주차장`, memo: draft.parking?.memo || '', ...ll}; setPick(null); render(); }
+  else if (pick === 'parking' && draft) { draft.parking = {name: draft.parking?.name || `${draft.name || '장소'} 주차장`, ...ll}; draft.parking.memo = walk(draft.parking, draft); setPick(null); render(); }
   else if (pick === 'me' || (st.from === 'me' && st.active && !draft)) { me = {...ll, name: '현재 위치'}; setPick(null); render(); }
 });
 
@@ -212,7 +220,8 @@ function draw(fit) {
       const m = L.marker([draft.lat, draft.lng], {icon: icon('new', '＋'), draggable: true, zIndexOffset: 2000}).addTo(layer);
       m.on('dragend', () => { const ll = m.getLatLng(); draft.lat = +ll.lat.toFixed(6); draft.lng = +ll.lng.toFixed(6); draft.src = '지도에서 옮김'; render(); });
     }
-    if (draft.parking) L.marker([draft.parking.lat, draft.parking.lng], {icon: icon('st', 'P')}).addTo(layer);
+    presults.forEach((r, i) => L.marker([r.lat, r.lng], {icon: icon('res', `P${i + 1}`)}).addTo(layer).on('click', () => choosePark(i)));
+    if (draft.parking) L.marker([draft.parking.lat, draft.parking.lng], {icon: icon('st', 'P'), zIndexOffset: 1500}).addTo(layer);
     if (fit && results.length) bounds.splice(0, bounds.length, ...results);
     if (fit && has(draft) && !results.length) { map.setView([draft.lat, draft.lng], Math.max(map.getZoom(), 14)); fit = false; }
   }
@@ -264,21 +273,29 @@ function placeCard() {
       ${from ? `<div class="dist ${st.from === 'me' ? 'me' : ''}">${st.from === 'me' ? '지금 여기서 ' : ''}${legText(from, s)}</div>` : '<div class="hint">현재 위치를 찾는 중… 쓸 수 없으면 지도를 눌러 현재 위치를 정하세요(데모).</div>'}` : ''}
     ${has(s) ? '' : '<div class="hint" style="color:#fbbf24">위치가 없어 지도·경로에서 빠집니다. 아래 ‘고치기’에서 위치를 정할 수 있어요.</div>'}
     <div class="memo">${esc(s.memo)}${s.parking ? `<br>🅿️ ${esc(s.parking.name)}${s.parking.memo ? ` — ${esc(s.parking.memo)}` : ''}` : ''}</div>
-    ${has(s) ? `<a class="go" href="${tmapRoute(target)}">T맵으로 안내${s.parking ? ' (주차장)' : ''}</a>` : `<a class="go" href="${tmapSearch(s)}">T맵에서 검색</a>`}
+    ${has(s) ? `<a class="go" href="${tmapRoute(target, from)}">T맵으로 안내${s.parking ? ' (주차장)' : ''}</a>
+      <div class="src">${from ? `출발지: ${esc(from.name)}` : '출발지: T맵의 현재 위치'} → 도착지: ${esc(target.name)}</div>` : `<a class="go" href="${tmapSearch(s)}">T맵에서 검색</a>`}
     <div class="row">
       ${has(s) ? `<a href="${tmapSearch(s)}">T맵에서 검색</a>` : ''}
       <a href="${kakaoWeb(s)}" target="_blank" rel="noopener">웹 지도</a>
-      <button data-copy="${esc(has(s) ? tmapRoute(target) : tmapSearch(s))}">링크 복사</button>
+      <button data-copy="${esc(has(s) ? tmapRoute(target, from) : tmapSearch(s))}">링크 복사</button>
     </div>
     <div class="row">${s.day ? `<button data-done="${s.id}">${st.done[s.id] ? '다녀옴 취소' : '다녀옴 ✓'}</button>` : ''}${next ? `<button data-go="${next.id}">다음: ${esc(next.name)} ›</button>` : ''}<button data-edit="${s.id}">고치기</button></div>
-    <div class="url">${esc(has(s) ? tmapRoute(target) : tmapSearch(s))}</div>
+    ${has(s) ? `<details class="test"><summary>T맵 링크 시험 (데모용)</summary>
+      <p class="src">출발지가 비어 있으면 아래 방식을 하나씩 눌러 어느 것이 되는지 알려 주세요.</p>
+      <div class="row" style="flex-direction:column">
+        <a href="${tmapRoute(target)}">① 도착지만 (출발 = T맵 현재 위치)</a>
+        ${prev ? `<a href="${tmapRoute(target, prev)}">② 출발지 = ${esc(prev.name)}</a>` : ''}
+        ${me ? `<a href="${tmapRoute(target, me)}">③ 출발지 = 휴대폰 현재 위치 좌표</a>` : '<button data-from="me">③ 현재 위치 좌표 쓰기 (먼저 위치 허용)</button>'}
+      </div>
+      <div class="url">${esc(tmapRoute(target, from))}</div></details>` : `<div class="url">${esc(tmapSearch(s))}</div>`}
   </div>`;
 }
 
 // ── 장소 추가 / 고치기 ─────────────────────────────
 function startAdd(mode = 'search') {
   draft = {id: null, mode, name: '', day: typeof st.tab === 'number' ? st.tab : null, time: '', memo: '', q: ''};
-  results = [];
+  results = []; presults = [];
   st.active = null;
   setPick(mode === 'map' ? 'place' : null, '지도를 눌러 새 장소의 위치를 정하세요');
   render();
@@ -287,29 +304,56 @@ function startAdd(mode = 'search') {
 function startEdit(id) {
   const p = st.places.find(x => x.id === id); if (!p) return;
   draft = {...p, parking: p.parking ? {...p.parking} : undefined, mode: 'edit', q: ''};
-  results = []; render();
+  results = []; presults = []; render();
 }
 
+/** 장소 검색: OpenStreetMap(Nominatim). 막힌 곳에서는 예시 결과. near가 있으면 그 주변만 */
+async function searchPlaces(q, near) {
+  try {
+    const ctl = new AbortController(); setTimeout(() => ctl.abort(), 6000);
+    const box = near ? `&viewbox=${near.lng - .012},${near.lat + .01},${near.lng + .012},${near.lat - .01}&bounded=1` : '';
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=kr&accept-language=ko&limit=6${box}&q=${encodeURIComponent(q)}`, {signal: ctl.signal});
+    if (!r.ok) throw 0;
+    const list = (await r.json()).map(x => ({name: (x.name || x.display_name.split(',')[0]).trim() || q, address: x.display_name.split(',').slice(0, 4).join(','), lat: +(+x.lat).toFixed(6), lng: +(+x.lon).toFixed(6)}));
+    return {list, src: 'OpenStreetMap 검색 결과 · 상호는 잘 안 나올 수 있어요 (TMAP 장소 검색을 연결하면 좋아집니다)'};
+  } catch (e) {
+    if (near) {
+      const base = draft?.name || '근처';
+      const list = [[`${base} 공영주차장`, .0011, -.0009], [`${base} 앞 노상주차장`, -.0006, .0004], ['인근 유료주차장', .0017, .0016]]
+        .map(([name, a, b]) => ({name, address: '예시 결과', lat: +(near.lat + a).toFixed(6), lng: +(near.lng + b).toFixed(6)}));
+      return {list, src: '이 화면에서는 인터넷 검색이 막혀 있어 장소 주변의 예시 주차장을 보여줍니다'};
+    }
+    const t = q.replace(/\s/g, '');
+    let list = OFFLINE.filter(x => (x.name + x.address).replace(/\s/g, '').includes(t));
+    if (!list.length) list = OFFLINE.slice(0, 4);
+    return {list, src: '이 화면에서는 인터넷 검색이 막혀 있어 예시 결과를 보여줍니다'};
+  }
+}
 async function search() {
   const q = ($('q')?.value || '').trim(); if (!q) return;
   draft.q = q;
   $('res').innerHTML = '<p class="note">찾는 중…</p>';
-  let list = [], src = '';
-  try {
-    const ctl = new AbortController(); setTimeout(() => ctl.abort(), 6000);
-    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=kr&accept-language=ko&limit=6&q=${encodeURIComponent(q)}`, {signal: ctl.signal});
-    if (!r.ok) throw 0;
-    list = (await r.json()).map(x => ({name: (x.name || x.display_name.split(',')[0]).trim(), address: x.display_name.split(',').slice(0, 4).join(','), lat: +(+x.lat).toFixed(6), lng: +(+x.lon).toFixed(6)}));
-    src = 'OpenStreetMap 검색 결과 · 상호는 잘 안 나올 수 있어요 (TMAP 장소 검색을 연결하면 좋아집니다)';
-  } catch (e) {
-    const t = q.replace(/\s/g, '');
-    list = OFFLINE.filter(x => (x.name + x.address).replace(/\s/g, '').includes(t));
-    if (!list.length) list = OFFLINE.slice(0, 4);
-    src = '이 화면에서는 인터넷 검색이 막혀 있어 예시 결과를 보여줍니다';
-  }
-  results = list;
-  draft.src2 = src;
+  const {list, src} = await searchPlaces(q);
+  results = list; draft.src2 = src;
   render(true);
+}
+async function psearch() {
+  collect();
+  if (!has(draft)) return;
+  const q = (draft.pq || '').trim() || '주차장';
+  draft.pq = q;
+  $('pres').innerHTML = '<p class="note">찾는 중…</p>';
+  let {list, src} = await searchPlaces(q, draft);
+  if (!list.length && q !== 'parking') ({list, src} = await searchPlaces('parking', draft));
+  presults = list.sort((a, b) => km(draft, a) - km(draft, b)); draft.psrc = list.length ? src : '주변에서 찾지 못했어요. 지도에서 직접 찍어 주세요';
+  render();
+  if (presults.length) map.fitBounds(L.latLngBounds([draft, ...presults].map(p => [p.lat, p.lng])), {padding: [50, 50], maxZoom: 17});
+}
+function choosePark(i) {
+  const r = presults[i]; if (!r || !draft) return;
+  draft.parking = {name: r.name, lat: r.lat, lng: r.lng, memo: walk(r, draft)};
+  draft.ppick = i;
+  render();
 }
 function chooseResult(i) {
   const r = results[i]; if (!r || !draft) return;
@@ -339,8 +383,13 @@ function formHtml() {
       <div class="two"><label>일차<select id="f-day">${[['1', '1일차'], ['2', '2일차'], ['', '가고 싶은 곳(미정)']].map(([v, l]) => `<option value="${v}" ${String(d.day ?? '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label>시각<input id="f-time" type="time" value="${esc(d.time)}"></label></div>
       <label>메모<textarea id="f-memo" rows="2" placeholder="예약, 주차, 입장료…">${esc(d.memo)}</textarea></label>
-      ${d.parking ? `<div class="pos ok">🅿️ <input id="f-pname" value="${esc(d.parking.name)}" aria-label="주차장 이름" style="padding:6px 8px"><button type="button" data-pickpark>다시</button><button type="button" data-clearpark>빼기</button></div>`
-        : has(d) ? '<button type="button" class="row" data-pickpark style="margin:0;border:1px dashed #374151;background:none;border-radius:10px;padding:9px;color:var(--mute)">🅿️ 주차장 따로 정하기 (T맵 안내를 주차장으로)</button>' : ''}
+      ${has(d) ? `<div class="pbox ${d.parking ? 'ok' : ''}">
+        <div class="lab">🅿️ 주차장 ${d.parking ? `<b>${esc(d.parking.name)}</b> · ${esc(d.parking.memo || walk(d.parking, d))}` : '(선택) — 정하면 T맵 안내가 주차장으로 갑니다'}</div>
+        ${d.parking ? `<div class="line"><input id="f-pname" value="${esc(d.parking.name)}" aria-label="주차장 이름"><button type="button" data-clearpark>빼기</button></div>` : ''}
+        <div class="line"><input id="pq" value="${esc(d.pq ?? '주차장')}" aria-label="주차장 검색어" enterkeyhint="search"><button type="button" data-psearch>주변 찾기</button><button type="button" data-pickpark>지도에서</button></div>
+        <div class="res" id="pres" style="margin-top:0">${presults.map((r, i) => `<button type="button" data-pres="${i}" aria-pressed="${d.ppick === i}"><span class="k">P${i + 1}</span><span><b>${esc(r.name)}</b><small>${walk(r, d)}${r.address && r.address !== '예시 결과' ? ` · ${esc(r.address)}` : ''}</small></span></button>`).join('')}</div>
+        ${d.psrc ? `<div class="src">${esc(d.psrc)}</div>` : ''}
+      </div>` : ''}
       <div class="row" style="margin-top:2px"><button type="button" data-cancel>취소</button>${isEdit ? '<button type="button" data-del style="color:#fca5a5">삭제</button>' : ''}<button class="go" style="margin:0;flex:2 1 0">${isEdit ? '저장' : '추가'}</button></div>
     </form>` : '<p class="note" style="margin-top:8px">검색 결과(지도의 보라 번호)를 고르면 이름·위치가 채워집니다.</p><div class="row"><button type="button" data-cancel>취소</button></div>'}
   </div>`;
@@ -355,12 +404,14 @@ function collect() {
   if ($('f-memo')) draft.memo = v('f-memo').trim();
   if ($('f-pname') && draft.parking) draft.parking.name = v('f-pname').trim() || draft.parking.name;
   if ($('q')) draft.q = v('q');
+  if ($('pq')) draft.pq = v('pq');
 }
 
 function commit() {
   collect();
   if (!draft.name) { toast('이름을 적어 주세요'); $('f-name')?.focus(); return; }
-  const {mode, q, src, src2, pickedRes, ...p} = draft;
+  const {mode, q, src, src2, pickedRes, pq, psrc, ppick, ...p} = draft;
+  if (p.parking && !p.parking.memo) p.parking.memo = walk(p.parking, p);
   if (!has(p)) { delete p.lat; delete p.lng; delete p.parking; }
   if (mode === 'edit') {
     const i = st.places.findIndex(x => x.id === p.id);
@@ -376,7 +427,7 @@ function commit() {
   st.tab = p.day ?? 'want';
   st.active = p.id;
   toast(mode === 'edit' ? '고쳤어요' : `‘${p.name}’을(를) ${p.day ? `${p.day}일차` : '가고 싶은 곳'}에 추가했어요`);
-  draft = null; results = []; setPick(null);
+  draft = null; results = []; presults = []; setPick(null);
   render(true);
 }
 
@@ -416,7 +467,7 @@ function locate() {
 document.addEventListener('submit', e => {
   e.preventDefault();
   if (e.target.id === 'sform') { collect(); search(); }
-  if (e.target.id === 'pform') commit();
+  if (e.target.id === 'pform') { if (document.activeElement?.id === 'pq') psearch(); else commit(); }
 });
 
 document.addEventListener('click', e => {
@@ -426,11 +477,13 @@ document.addEventListener('click', e => {
   else if ('add' in D) startAdd('search');
   else if (D.mode) { collect(); draft.mode = D.mode; if (D.mode !== 'search') results = []; setPick(D.mode === 'map' && !has(draft) ? 'place' : null, '지도를 눌러 새 장소의 위치를 정하세요'); render(); setTimeout(() => $(D.mode === 'search' ? 'q' : 'f-name')?.focus(), 50); }
   else if (D.res) { collect(); chooseResult(+D.res); }
+  else if (D.pres) { collect(); choosePark(+D.pres); }
+  else if ('psearch' in D) psearch();
   else if ('pickpos' in D) { collect(); setPick('place', '지도를 눌러 위치를 정하세요'); }
-  else if ('clearpos' in D) { collect(); delete draft.lat; delete draft.lng; delete draft.parking; render(); }
+  else if ('clearpos' in D) { collect(); delete draft.lat; delete draft.lng; delete draft.parking; presults = []; render(); }
   else if ('pickpark' in D) { collect(); setPick('parking', '지도를 눌러 주차장 위치를 정하세요'); }
-  else if ('clearpark' in D) { collect(); delete draft.parking; render(); }
-  else if ('cancel' in D) { draft = null; results = []; setPick(null); render(true); }
+  else if ('clearpark' in D) { collect(); delete draft.parking; delete draft.ppick; render(); }
+  else if ('cancel' in D) { draft = null; results = []; presults = []; setPick(null); render(true); }
   else if ('del' in D) { st.places = st.places.filter(p => p.id !== draft.id); toast(`‘${draft.name}’을(를) 지웠어요`); draft = null; st.active = null; render(true); }
   else if (D.edit) startEdit(D.edit);
   else if (D.id) select(D.id);
@@ -451,8 +504,8 @@ $('reset').addEventListener('click', () => { st = fresh(); draft = null; results
 // 새 버전으로 다시 불러와도 쓰던 추가 양식이 남도록
 const hot = window.claude?.hot;
 if (hot) {
-  hot.snapshot(() => { collect(); return {draft, results}; });
-  hot.ready(d => { if (d?.draft) { draft = d.draft; results = d.results || []; } render(true); });
+  hot.snapshot(() => { collect(); return {draft, results, presults}; });
+  hot.ready(d => { if (d?.draft) { draft = d.draft; results = d.results || []; presults = d.presults || []; } render(true); });
 } else render(true);
 }
 </script>
