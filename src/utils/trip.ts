@@ -1,5 +1,6 @@
 import type {GeoPoint, Memo, PlaceInfo, PlanInfo} from '../types/memo';
 import {addDays, parseDate} from './journal';
+import {loadKakao} from './kakao';
 
 /** 여행 = 자리(폴더) 하나에 붙는 설정. meta 'trips'에 저장 */
 export interface Trip {
@@ -72,15 +73,41 @@ export const tmapSearch = (name: string) => `tmap://search?name=${enc(name)}`;
 export const webMap = (name: string, p?: {lat: number; lng: number} | null) =>
     p ? `https://map.kakao.com/link/to/${enc(name)},${p.lat},${p.lng}` : `https://map.kakao.com/link/search/${enc(name)}`;
 
-// ─── 장소 검색 (OpenStreetMap Nominatim, 키 없음) ───
+// ─── 장소 검색 (카카오 → 안 되면 OpenStreetMap Nominatim) ───
 export interface SearchHit {
     name: string;
     address: string;
     lat: number;
     lng: number;
 }
+/** 카카오 장소 검색. 주차장은 카테고리(PK6)로 주변을 가까운 순으로 */
+async function kakaoSearch(q: string, near?: {lat: number; lng: number} | null, radiusM = 1000): Promise<SearchHit[] | null> {
+    const kakao = await loadKakao();
+    if (!kakao) return null;
+    const places = new kakao.maps.services.Places();
+    const S = kakao.maps.services.Status;
+    const opt = near ? {location: new kakao.maps.LatLng(near.lat, near.lng), radius: radiusM, sort: kakao.maps.services.SortBy.DISTANCE, size: 8} : {size: 8};
+    const parking = !!near && /^(주차장|parking|주차)$/i.test(q.trim());
+    return new Promise(resolve => {
+        const cb = (data: {place_name: string; road_address_name?: string; address_name?: string; x: string; y: string}[], status: string) => {
+            if (status === S.OK) resolve(data.map(d => ({name: d.place_name, address: d.road_address_name || d.address_name || '', lat: +(+d.y).toFixed(6), lng: +(+d.x).toFixed(6)})));
+            else if (status === S.ZERO_RESULT) resolve([]);
+            else resolve(null);
+        };
+        try {
+            if (parking) places.categorySearch('PK6', cb, opt);
+            else places.keywordSearch(q, cb, opt);
+        } catch {
+            resolve(null);
+        }
+    });
+}
+
 let lastCall = 0;
 export async function searchPlaces(q: string, near?: {lat: number; lng: number} | null, radius = 0.012): Promise<SearchHit[]> {
+    // 카카오가 되면 카카오로 (상호·주차장이 잘 나옴), 안 되면 OpenStreetMap
+    const k = await kakaoSearch(q, near).catch(() => null);
+    if (k) return k;
     // 사용 정책: 1초에 한 번
     const wait = lastCall + 1100 - Date.now();
     if (wait > 0) await new Promise(r => setTimeout(r, wait));

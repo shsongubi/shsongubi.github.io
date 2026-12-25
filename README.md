@@ -37,7 +37,7 @@ npm run build    # build/ 에 배포용 파일 생성
 npm run deploy   # 빌드 결과를 gh-pages 브랜치로 배포
 ```
 
-- React 19 + TypeScript (Create React App), Tailwind CSS v4 (로컬 빌드), react-markdown, Leaflet + OpenStreetMap (지도·장소 검색, 키 없음)
+- React 19 + TypeScript (Create React App), Tailwind CSS v4 (로컬 빌드), react-markdown, 카카오맵 JavaScript SDK (지도·장소 검색, 안 되면 Leaflet + OpenStreetMap)
 - `main` 브랜치에 푸시하면 GitHub Actions가 `npm run deploy`를 실행해 `gh-pages` 브랜치로 배포합니다.
 - GitHub Pages 설정: Settings → Pages → Branch `gh-pages` / `(root)`
 

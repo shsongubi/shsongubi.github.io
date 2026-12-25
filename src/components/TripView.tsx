@@ -258,7 +258,7 @@ const TripView: React.FC<Props> = props => {
         try {
             const r = await searchPlaces(q.trim());
             setResults(r);
-            setSearchNote(r.length ? 'OpenStreetMap 검색 · 상호는 안 나올 수 있어요. 없으면 ‘지도에서 찍기’로' : '찾지 못했어요. 다른 이름이나 주소로, 또는 지도에서 찍어 주세요');
+            setSearchNote(r.length ? '맞는 곳을 고르세요. 없으면 다른 이름·주소로 찾거나 ‘지도에서’ 찍어 주세요' : '찾지 못했어요. 다른 이름이나 주소로, 또는 지도에서 찍어 주세요');
             setFitKey(`search:${Date.now()}`);
         } catch {
             setResults([]);
