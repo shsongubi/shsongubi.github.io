@@ -6,7 +6,7 @@ import FolderTree, {useExpanded} from '../components/FolderTree';
 import VaultDialog, {MIN_PASSWORD} from '../components/VaultDialog';
 import {countStaged, stageBackup} from '../db/importStore';
 import {changePassword, type FolderMap, getAllImages, getAllMemos, getFolderMap, getVaultRecords, importData} from '../db/memoDB';
-import type {Memo, MemoImage, MemoKind, SortDir, SortKey} from '../types/memo';
+import type {BackupMeta, Memo, MemoImage, MemoKind, SortDir, SortKey} from '../types/memo';
 import {exportBackup, readBackup} from '../utils/backup';
 import {buildTree, collectFolders, countByFolder} from '../utils/folders';
 import {clearImageUrlCache} from '../utils/image';
@@ -70,7 +70,7 @@ const SettingsPage: React.FC = () => {
     const [imageCount, setImageCount] = useState(0);
     const [folderMap, setFolderMap] = useState<FolderMap>({memo: [], todo: []});
     const [storage, setStorage] = useState<{usage: number; quota: number; persisted: boolean} | null>(null);
-    const [pendingImport, setPendingImport] = useState<{memos: Memo[]; images: MemoImage[]; folders: Partial<FolderMap>; vaults: VaultRecord[]; fileName: string} | null>(null);
+    const [pendingImport, setPendingImport] = useState<{memos: Memo[]; images: MemoImage[]; folders: Partial<FolderMap>; vaults: VaultRecord[]; meta?: BackupMeta; fileName: string} | null>(null);
     const [stagedCount, setStagedCount] = useState(0);
     const navigate = useNavigate();
     const [vaultCount, setVaultCount] = useState(0);
@@ -140,7 +140,7 @@ const SettingsPage: React.FC = () => {
         if (!pendingImport) return;
         if (mode === 'replace' && !window.confirm('이 기기의 글과 이미지를 모두 지우고 백업으로 교체합니다. 계속할까요?')) return;
         try {
-            await importData(pendingImport.memos, pendingImport.images, mode, pendingImport.folders, pendingImport.vaults);
+            await importData(pendingImport.memos, pendingImport.images, mode, pendingImport.folders, pendingImport.vaults, pendingImport.meta);
             clearImageUrlCache();
             await reload();
             showToast(`글 ${pendingImport.memos.length}개를 가져왔습니다`);

@@ -1,5 +1,5 @@
 import React, {useLayoutEffect, useMemo, useRef, useState} from 'react';
-import {FiArrowUpRight, FiCalendar, FiCheckSquare, FiChevronRight, FiFileText, FiImage, FiInbox, FiLock, FiPlus, FiStar, FiX} from 'react-icons/fi';
+import {FiArrowUpRight, FiCalendar, FiCheckSquare, FiChevronRight, FiFileText, FiImage, FiInbox, FiLock, FiMapPin, FiPlus, FiStar, FiX} from 'react-icons/fi';
 import type {JournalEntry, Memo, MemoKind} from '../types/memo';
 import {stripRefs} from '../utils/links';
 import {folderName, pathLabel} from '../utils/folders';
@@ -47,7 +47,7 @@ const section = 'mb-2 mt-6 flex items-center justify-between px-0.5 text-sm text
 const tile = 'rounded-xl bg-gray-800 ring-1 ring-gray-700/60 hover:ring-gray-600';
 
 const KindIcon: React.FC<{memo: Memo}> = ({memo}) =>
-    memo.isSealed ? <FiLock className="shrink-0 text-violet-300" /> : memo.kind === 'todo' ? <FiCheckSquare className="shrink-0 text-sky-400" /> : linkOf(memo.content) ? <FiArrowUpRight className="shrink-0 text-violet-300" /> : <FiFileText className="shrink-0 text-gray-400" />;
+    memo.isSealed ? <FiLock className="shrink-0 text-violet-300" /> : memo.kind === 'todo' ? <FiCheckSquare className="shrink-0 text-sky-400" /> : memo.kind === 'place' ? <FiMapPin className="shrink-0 text-emerald-400" /> : linkOf(memo.content) ? <FiArrowUpRight className="shrink-0 text-violet-300" /> : <FiFileText className="shrink-0 text-gray-400" />;
 
 /** 빠른 기록: 쓰고 Enter면 저장. 종류는 첫 글자로 알아챈다 */
 const QuickCapture: React.FC<Pick<Props, 'quickPlaces' | 'onQuickSave' | 'onQuickImage' | 'onExpand'>> = ({quickPlaces, onQuickSave, onQuickImage, onExpand}) => {

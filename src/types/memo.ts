@@ -2,8 +2,34 @@ import type {Sealed, VaultRecord} from '../utils/vault';
 
 /** 편집기로 쓰는 종류 */
 export type MemoKind = 'memo' | 'todo';
-/** 저장되는 모든 종류. journal = 하루 하나인 업무 일지 (시각별 기록 entries) */
-export type ItemKind = MemoKind | 'journal';
+/** 저장되는 모든 종류. journal = 하루 하나인 업무 일지 (시각별 기록 entries), place = 여행 장소 */
+export type ItemKind = MemoKind | 'journal' | 'place';
+
+export interface GeoPoint {
+    name: string;
+    lat: number;
+    lng: number;
+}
+
+/** 장소 정보 (kind 'place'). content는 장소 메모(마크다운) */
+export interface PlaceInfo {
+    lat?: number;
+    lng?: number;
+    address?: string;
+    phone?: string;
+    parking?: GeoPoint & {memo?: string};
+    unverified?: boolean;   // AI가 준 좌표 등 아직 확인 안 한 위치 → T맵은 이름 검색으로
+    source?: string;        // '검색' | '지도' | 'AI' …
+}
+
+/** 여행 일정 안의 자리 */
+export interface PlanInfo {
+    day: number | null;     // null = 미정 (가고 싶은 곳)
+    order: number;
+    time?: string;          // 'HH:MM'
+    stay?: string;          // '1시간'
+    visited?: boolean;
+}
 
 export interface JournalEntry {
     id: string;
@@ -30,6 +56,8 @@ export interface Memo {
     comments: MemoComment[]; // 오래된 순
     journalDate?: string;   // 일지: 'YYYY-MM-DD' (하루 하나)
     entries?: JournalEntry[]; // 일지: 시각 순. content에는 예전 앱·검색용으로 같은 내용을 글로 풀어 둔다
+    place?: PlaceInfo;      // 장소
+    plan?: PlanInfo;        // 장소가 여행 일정 안에 있을 때
     createdAt: string;      // ISO 문자열
     updatedAt: string;
 }
@@ -70,4 +98,11 @@ export interface BackupFile {
     images: BackupImage[];
     folders?: {memo: string[]; todo: string[]};  // 빈 폴더까지 옮기기 위한 폴더 목록
     vaults?: VaultRecord[];                      // 잠근 글을 다른 기기에서 열기 위한 salt·확인값 (비밀번호는 없음)
+    meta?: BackupMeta;                           // 여행 설정 · 첫 화면 고정 자리 · 저장된 보기
+}
+
+export interface BackupMeta {
+    trips?: unknown[];
+    pins?: unknown[];
+    views?: unknown[];
 }

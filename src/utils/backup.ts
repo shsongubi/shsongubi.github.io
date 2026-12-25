@@ -1,5 +1,5 @@
-import {type FolderMap, getAllImages, getFolderMap, getRawMemos, getVaultRecords} from '../db/memoDB';
-import type {BackupFile, Memo, MemoImage} from '../types/memo';
+import {type FolderMap, getAllImages, getBackupMeta, getFolderMap, getRawMemos, getVaultRecords} from '../db/memoDB';
+import type {BackupFile, BackupMeta, Memo, MemoImage} from '../types/memo';
 import {fileStamp, newId} from './format';
 import {normalizePath} from './folders';
 import {downloadBlob, extractImageIds} from './image';
@@ -27,7 +27,7 @@ function dataUrlToBlob(dataUrl: string) {
 /** 메모 + 이미지를 JSON 한 파일로 내보내기 */
 export async function exportBackup() {
     // 잠근 글과 그 이미지는 암호화된 그대로 내보낸다
-    const [memos, images, folders, vaults] = await Promise.all([getRawMemos(), getAllImages(), getFolderMap(), getVaultRecords()]);
+    const [memos, images, folders, vaults, meta] = await Promise.all([getRawMemos(), getAllImages(), getFolderMap(), getVaultRecords(), getBackupMeta()]);
     const data: BackupFile = {
         app: 'memo-app',
         version: 1,
@@ -35,6 +35,7 @@ export async function exportBackup() {
         memos,
         folders,
         vaults,
+        meta,
         images: await Promise.all(
             images.map(async img => ({
                 id: img.id,
@@ -77,7 +78,7 @@ function normalizeMemo(r: Raw): Memo {
     return foldTags({
         id: typeof r.id === 'number' ? r.id : undefined,
         uid: str(r.uid) || newId(),
-        kind: r.kind === 'todo' ? 'todo' : r.kind === 'journal' && typeof r.journalDate === 'string' ? 'journal' : 'memo',
+        kind: r.kind === 'todo' ? 'todo' : r.kind === 'journal' && typeof r.journalDate === 'string' ? 'journal' : r.kind === 'place' ? 'place' : 'memo',
         title: str(r.title) || '제목 없음',
         category: normalizePath(str(r.category)),
         content,
@@ -93,7 +94,27 @@ function normalizeMemo(r: Raw): Memo {
         createdAt: str(r.createdAt, now),
         updatedAt: str(r.updatedAt, str(r.createdAt, now)),
         ...(r.kind === 'journal' && typeof r.journalDate === 'string' ? {journalDate: r.journalDate, entries: normalizeEntries(r.entries, now)} : {}),
+        ...(r.kind === 'place' ? normalizePlace(r) : {}),
     });
+}
+
+/** 장소 (여행 기능 이후 백업) */
+function normalizePlace(r: Raw) {
+    const n = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : undefined);
+    const pl = (r.place && typeof r.place === 'object' ? r.place : {}) as Raw;
+    const pk = (pl.parking && typeof pl.parking === 'object' ? pl.parking : null) as Raw | null;
+    const plan = (r.plan && typeof r.plan === 'object' ? r.plan : null) as Raw | null;
+    return {
+        place: {
+            ...(n(pl.lat) != null && n(pl.lng) != null ? {lat: n(pl.lat), lng: n(pl.lng)} : {}),
+            ...(str(pl.address) ? {address: str(pl.address)} : {}),
+            ...(str(pl.phone) ? {phone: str(pl.phone)} : {}),
+            ...(pk && n(pk.lat) != null && n(pk.lng) != null ? {parking: {name: str(pk.name, '주차장'), lat: n(pk.lat)!, lng: n(pk.lng)!, memo: str(pk.memo) || undefined}} : {}),
+            ...(pl.unverified === true ? {unverified: true} : {}),
+            ...(str(pl.source) ? {source: str(pl.source)} : {}),
+        },
+        ...(plan ? {plan: {day: n(plan.day) ?? null, order: n(plan.order) ?? 0, time: str(plan.time) || undefined, stay: str(plan.stay) || undefined, visited: plan.visited === true || undefined}} : {}),
+    };
 }
 
 /** 일지 기록 (v4 이후 백업) */
@@ -109,7 +130,7 @@ function normalizeEntries(v: unknown, now: string) {
         }));
 }
 
-export async function readBackup(file: File): Promise<{memos: Memo[]; images: MemoImage[]; folders: Partial<FolderMap>; vaults: VaultRecord[]}> {
+export async function readBackup(file: File): Promise<{memos: Memo[]; images: MemoImage[]; folders: Partial<FolderMap>; vaults: VaultRecord[]; meta?: BackupMeta}> {
     let json: unknown;
     try {
         json = JSON.parse(await file.text());
@@ -145,5 +166,7 @@ export async function readBackup(file: File): Promise<{memos: Memo[]; images: Me
         (v): v is Raw & VaultRecord => !!v && typeof v.id === 'string' && typeof v.salt === 'string' && isSealedValue(v.check),
     );
 
-    return {memos: (rawMemos as Raw[]).filter(Boolean).map(normalizeMemo), images, folders, vaults};
+    const m = obj?.meta && typeof obj.meta === 'object' ? (obj.meta as Raw) : null;
+    const meta: BackupMeta | undefined = m ? {trips: Array.isArray(m.trips) ? m.trips : undefined, pins: Array.isArray(m.pins) ? m.pins : undefined, views: Array.isArray(m.views) ? m.views : undefined} : undefined;
+    return {memos: (rawMemos as Raw[]).filter(Boolean).map(normalizeMemo), images, folders, vaults, meta};
 }

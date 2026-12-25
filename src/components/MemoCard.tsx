@@ -11,6 +11,7 @@ import {formatDate} from '../utils/format';
 import {pathLabel} from '../utils/folders';
 import {categoryChip, categoryIcon} from '../utils/presets';
 import {todoStats} from '../utils/todo';
+import {hasPos, tmapRoute, tmapSearch} from '../utils/trip';
 import MarkdownView from './MarkdownView';
 import MemoComments from './MemoComments';
 import {MemoLinkContext} from './MemoLinkContext';
@@ -49,6 +50,7 @@ interface Props {
     journalRefs?: EntryRef[];
     onOpenEntry?: (ref: EntryRef) => void;
     onAddJournal?: (memo: Memo, content: string) => Promise<void>;
+    onOpenPlace?: (memo: Memo) => void;     // 장소 → 여행 화면에서 보기
 }
 
 /** '기록' 칸의 일지 부분: 이 글을 언급한 일지 기록 + 여기서 바로 오늘 일지에 쓰기 */
@@ -121,7 +123,7 @@ const MemoCard: React.FC<Props> = ({
     memo, highlight, compact = false, commentPageSize, selectable, selected = false, onToggleSelect, onDragHandleStart,
     onEdit, onDelete, onMove, onToggleHidden, onToggleFavorite, onCategoryClick,
     onAddComment, onEditComment, onDeleteComment, onUpdateContent, onCopyReport, backlinks = [], onOpenTodo,
-    refBacklinks = [], focusCommentId, onCopyLink, onToggleLock, onUnlockRequest, journalRefs = [], onOpenEntry, onAddJournal,
+    refBacklinks = [], focusCommentId, onCopyLink, onToggleLock, onUnlockRequest, journalRefs = [], onOpenEntry, onAddJournal, onOpenPlace,
 }) => {
     const linkApi = useContext(MemoLinkContext);
     const isTodo = memo.kind === 'todo';
@@ -362,6 +364,16 @@ const MemoCard: React.FC<Props> = ({
                 </button>
             </div>
 
+            {memo.kind === 'place' && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-sm">
+                    <span className="min-w-0 flex-1 text-gray-400">
+                        📍 {memo.place?.address || (hasPos(memo.place) ? `${memo.place.lat.toFixed(4)}, ${memo.place.lng.toFixed(4)}` : '위치 미정')}
+                        {memo.plan?.day ? ` · ${memo.plan.day}일차${memo.plan.time ? ` ${memo.plan.time}` : ''}` : ''}
+                    </span>
+                    <a href={hasPos(memo.place) && !memo.place.unverified ? tmapRoute({name: memo.title, lat: memo.place.lat, lng: memo.place.lng}) : tmapSearch(memo.title)} className="rounded-lg bg-emerald-700 px-2.5 py-1.5 text-white">T맵</a>
+                    {onOpenPlace && <button onClick={() => onOpenPlace(memo)} className="rounded-lg bg-gray-700 px-2.5 py-1.5 text-gray-100">🧳 여행에서 보기</button>}
+                </div>
+            )}
             {memo.content.trim() && (
                 <div className={`relative mt-2 ${collapsed ? 'max-h-48 overflow-hidden' : ''}`}>
                     {isTodo ? <TodoView content={memo.content} owner={memo} onChange={c => onUpdateContent(memo, c)} /> : <MarkdownView content={memo.content} />}

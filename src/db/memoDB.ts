@@ -1,4 +1,4 @@
-import type {Memo, MemoImage, MemoKind} from '../types/memo';
+import type {BackupMeta, Memo, MemoImage, MemoKind} from '../types/memo';
 import {collectFolders, isInside, movePath, normalizePath, parentPath} from '../utils/folders';
 import {mergeJournal} from '../utils/journal';
 import {foldTags} from '../utils/legacy';
@@ -290,7 +290,27 @@ export const updateMemos = (ids: number[], patch: Partial<Pick<Memo, 'isHidden' 
  * replace: 기존 데이터를 모두 지우고 교체
  * merge: uid가 같은 메모는 더 최근에 수정된 쪽을 남기고, 없는 메모는 추가
  */
-export async function importData(memos: Memo[], images: MemoImage[], mode: 'merge' | 'replace', folders?: Partial<FolderMap>, vaults: VaultRecord[] = []) {
+/** 백업에 함께 담는 설정 (meta 저장소의 키) */
+export const BACKUP_META_KEYS = {trips: 'trips', pins: 'pins:places', views: 'views:saved'} as const;
+export async function getBackupMeta(): Promise<BackupMeta> {
+    const [trips, pins, views] = await Promise.all(Object.values(BACKUP_META_KEYS).map(k => getMetaValue<unknown[]>(k, [])));
+    return {trips, pins, views};
+}
+/** 목록 합치기: key가 같으면 updatedAt이 늦은 쪽 */
+const mergeList = (local: unknown[], incoming: unknown[], key: string) => {
+    const out = new Map<string, Record<string, unknown>>();
+    const k = (x: Record<string, unknown>) => String(x?.[key] ?? JSON.stringify(x));
+    (local as Record<string, unknown>[]).forEach(x => x && out.set(k(x), x));
+    (incoming as Record<string, unknown>[]).forEach(x => {
+        if (!x || typeof x !== 'object') return;
+        const prev = out.get(k(x));
+        if (!prev || String(x.updatedAt ?? '') >= String(prev.updatedAt ?? '')) out.set(k(x), x);
+    });
+    return [...out.values()];
+};
+
+export async function importData(memos: Memo[], images: MemoImage[], mode: 'merge' | 'replace', folders?: Partial<FolderMap>, vaults: VaultRecord[] = [], extra?: BackupMeta) {
+    const localMeta = mode === 'merge' ? await getBackupMeta() : {trips: [], pins: [], views: []};
     const localVaults = await getVaultRecords();
     const existing = mode === 'merge' ? await getRawMemos() : [];
     const byUid = new Map(existing.map(m => [m.uid, m]));
@@ -314,6 +334,13 @@ export async function importData(memos: Memo[], images: MemoImage[], mode: 'merg
             const merged = [...localVaults, ...vaults.filter(v => !localVaults.some(l => l.id === v.id))];
             meta.put({key: VAULTS, value: merged});
             if (!localVaults.length) meta.put({key: ACTIVE_VAULT, value: vaults[vaults.length - 1].id});
+        }
+
+        // 여행 설정 · 고정 자리 · 저장된 보기
+        if (extra) {
+            if (Array.isArray(extra.trips)) meta.put({key: BACKUP_META_KEYS.trips, value: mergeList(localMeta.trips ?? [], extra.trips, 'path')});
+            if (Array.isArray(extra.pins)) meta.put({key: BACKUP_META_KEYS.pins, value: mergeList(localMeta.pins ?? [], extra.pins, 'path')});
+            if (Array.isArray(extra.views)) meta.put({key: BACKUP_META_KEYS.views, value: mergeList(localMeta.views ?? [], extra.views, 'id')});
         }
 
         for (let memo of memos) {

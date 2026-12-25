@@ -8,6 +8,9 @@ import {LinkDialog} from '../components/CommentInput';
 import HomeView, {type PinnedPlace, type QuickSave} from '../components/HomeView';
 import InlineEditor from '../components/InlineEditor';
 import JournalView from '../components/JournalView';
+import TripSettingsDialog from '../components/TripSettingsDialog';
+import TripView from '../components/TripView';
+import {type Trip, TRIPS_KEY} from '../utils/trip';
 import QuickSwitcher, {type SwitcherAction} from '../components/QuickSwitcher';
 import {useOpenItems, useWide} from '../utils/openItems';
 import {
@@ -26,7 +29,7 @@ import Pager from '../components/Pager';
 import VaultDialog from '../components/VaultDialog';
 import {type LinkTarget, type TaskLinkApi, TaskLinkContext} from '../components/TaskLinkContext';
 import {
-    addImage, deleteImages, deleteMemoWithImages, type FolderMap, getAllMemos, getFolderMap, getImage, getMetaValue, getVaultRecords, moveMemosTo, saveMemo,
+    addFolder, addImage, deleteImages, deleteMemoWithImages, type FolderMap, getAllMemos, getFolderMap, getImage, getMetaValue, getVaultRecords, moveMemosTo, saveMemo,
     setMetaValue, updateMemos,
 } from '../db/memoDB';
 import type {JournalEntry, Memo, MemoKind, SortKey} from '../types/memo';
@@ -43,9 +46,9 @@ import {addTaskLink, localDate, normalizeTodo, parseTodo, todayStr, toReportText
 import {isUnlocked, lockVault, subscribeVault, useAutoLock, useVaultState} from '../utils/vault';
 
 // 자리(폴더)는 하나 — 종류는 위쪽 칩으로 거른다
-type Tab = 'all' | 'memos' | 'todos' | 'links' | 'images';
+type Tab = 'all' | 'memos' | 'todos' | 'links' | 'places' | 'images';
 type EditorState = {memo: Memo | null; kind: MemoKind; preset?: string; folder?: string; linkTo?: LinkTarget; content?: string} | null;
-type Section = 'home' | 'list' | 'journal';
+type Section = 'home' | 'list' | 'journal' | 'trip';
 const SECTION_KEY = 'memo.section';
 const PINS_KEY = 'pins:places';
 const VIEWS_KEY = 'views:saved';
@@ -65,12 +68,13 @@ const TABS: {id: Tab; label: string}[] = [
     {id: 'memos', label: '메모'},
     {id: 'todos', label: '할일'},
     {id: 'links', label: '링크'},
+    {id: 'places', label: '장소'},
     {id: 'images', label: '이미지'},
 ];
 const TAB_IDS = TABS.map(t => t.id);
 const isLink = (m: Memo) => m.kind === 'memo' && !m.isSealed && !!linkOf(m.content);
 const ofTab = (m: Memo, tab: Tab) => m.kind !== 'journal' && (
-    tab === 'all' || tab === 'images' ? true : tab === 'todos' ? m.kind === 'todo' : tab === 'links' ? isLink(m) : m.kind === 'memo' && !isLink(m));
+    tab === 'all' || tab === 'images' ? true : tab === 'todos' ? m.kind === 'todo' : tab === 'links' ? isLink(m) : tab === 'places' ? m.kind === 'place' : m.kind === 'memo' && !isLink(m));
 const tabKind = (tab: Tab): MemoKind => (tab === 'todos' ? 'todo' : 'memo');
 const TAB_KEY = 'memo.tab';
 
@@ -119,11 +123,13 @@ const MemoPage: React.FC = () => {
     const isHome = section === 'home';
     const isList = section === 'list';
     const inJournal = section === 'journal';
+    const inTrip = section === 'trip';
     const [pinnedPlaces, setPinnedPlaces] = useState<PinnedPlace[]>([]);
     const [pinPick, setPinPick] = useState(false);
     const [linkDialog, setLinkDialog] = useState(false);
     const [recent, pushRecent] = useRecent();
     const searchRef = useRef<HTMLInputElement>(null);
+    const openTripAfterSave = useRef<string | null>(null);
     // 열어 둔 항목 띠 · PC 오른쪽 보기 패널 · 바로 고치기 · 빠른 이동
     const openItems = useOpenItems();
     const wide = useWide();
@@ -135,6 +141,17 @@ const MemoPage: React.FC = () => {
     const [highlightEntry, setHighlightEntry] = useState<string | undefined>();
     const [extractTarget, setExtractTarget] = useState<{journal: Memo; entry: JournalEntry} | null>(null);
     const [savedViews, setSavedViews] = useState<SavedView[]>([]);
+    // 여행 (자리 + 기간·출발지·일차 메모)
+    const [trips, setTrips] = useState<Trip[]>([]);
+    const [tripPath, setTripPath] = useState<string | null>(() => {
+        try {
+            return sessionStorage.getItem('memo.trip');
+        } catch {
+            return null;
+        }
+    });
+    const [tripFocus, setTripFocus] = useState<{uid: string | null; edit: string | null; n: number}>({uid: null, edit: null, n: 0});
+    const [tripDialog, setTripDialog] = useState<null | 'new' | Trip>(null);
     const [fabOpen, setFabOpen] = useState(false);
     const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -178,6 +195,7 @@ const MemoPage: React.FC = () => {
         setHasVault(vaults.length > 0);
         getMetaValue<PinnedPlace[]>(PINS_KEY, []).then(setPinnedPlaces).catch(() => undefined);
         getMetaValue<SavedView[]>(VIEWS_KEY, []).then(v => setSavedViews(Array.isArray(v) ? v : [])).catch(() => undefined);
+        getMetaValue<Trip[]>(TRIPS_KEY, []).then(v => setTrips(Array.isArray(v) ? v : [])).catch(() => undefined);
         countStaged().then(setStagedCount).catch(() => setStagedCount(0));
         setGalleryKey(k => k + 1);
         setLoading(false);
@@ -266,8 +284,9 @@ const MemoPage: React.FC = () => {
         try {
             sessionStorage.setItem(TAB_KEY, tab);
             sessionStorage.setItem(SECTION_KEY, section);
+            if (tripPath) sessionStorage.setItem('memo.trip', tripPath);
         } catch { /* 무시 */ }
-    }, [tab, section]);
+    }, [tab, section, tripPath]);
 
     const clearFilters = useCallback(() => {
         setFolder(null);
@@ -486,7 +505,7 @@ const MemoPage: React.FC = () => {
 
     // ─── 항목 열기 (띠 · 패널 · 팝업) ─────────────────
     /** PC에서는 오른쪽 패널(Shift면 나란히), 휴대폰에서는 팝업으로 연다. 열린 항목은 위쪽 띠에 남는다 */
-    const showItem = (uid: string, o: {title?: string; commentId?: string; split?: boolean} = {}) => {
+    const showItem = (uid: string, o: {title?: string; commentId?: string; split?: boolean; popup?: boolean} = {}) => {
         const target = memos.find(m => m.uid === uid);
         if (target?.kind === 'journal' && target.journalDate) {
             setPopup(null);
@@ -495,7 +514,7 @@ const MemoPage: React.FC = () => {
         }
         openItems.open(uid, o.split && wide);
         pushRecent(uid);
-        if (wide) {
+        if (wide && !o.popup) {
             setPopup(null);
             setPanelComment(o.commentId);
         } else {
@@ -794,6 +813,40 @@ const MemoPage: React.FC = () => {
             .filter(m => m.kind === 'todo' && isDaily(m.category) && !m.isSealed && localDate(m.createdAt) === date)
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
 
+    // ─── 여행 ───────────────────────────────────────
+    const saveTrips = async (next: Trip[]) => {
+        setTrips(next);
+        await setMetaValue(TRIPS_KEY, next);
+    };
+    const saveTrip = async (t: Trip) => saveTrips([...trips.filter(x => x.path !== t.path), t]);
+    const tripOf = (path: string | null) => trips.find(t => t.path === path) ?? null;
+    /** 여행 화면 열기. 장소 자리가 여행이 아니면 그 자리를 여행으로 만들 수 있게 설정 창을 띄운다 */
+    const openTrip = (path: string, focusUid: string | null = null, edit = false) => {
+        setPopup(null);
+        if (!tripOf(path)) {
+            setTripDialog({path, title: folderName(path) || '여행', days: 1, updatedAt: new Date().toISOString()});
+            return;
+        }
+        setTripPath(path);
+        setSection('trip');
+        setDrawerOpen(false);
+        endSelecting();
+        setTripFocus(f => ({uid: focusUid, edit: edit ? focusUid : null, n: f.n + 1}));
+        window.scrollTo({top: 0});
+    };
+    // 여행을 만들거나 설정을 저장한 뒤 그 여행 화면으로
+    useEffect(() => {
+        const p = openTripAfterSave.current;
+        if (p && trips.some(t => t.path === p)) {
+            openTripAfterSave.current = null;
+            openTrip(p);
+        }
+    }, [trips]); // eslint-disable-line react-hooks/exhaustive-deps
+    const recordCount = (uid: string) => {
+        const m = memos.find(x => x.uid === uid);
+        return (m?.comments.length ?? 0) + (jRefs.get(uid)?.length ?? 0) + (refBacklinks.get(uid)?.length ?? 0);
+    };
+
     // ─── 저장된 보기 ─────────────────────────────────
     const saveViews = async (next: SavedView[]) => {
         setSavedViews(next);
@@ -827,8 +880,10 @@ const MemoPage: React.FC = () => {
             onEdit={m => {
                 if (m.isSealed || m.kind === 'journal') return;
                 pushRecent(m.uid);
+                if (m.kind === 'place') return openTrip(m.category, m.uid, true);
                 setEditor({memo: m, kind: m.kind});
             }}
+            onOpenPlace={m => openTrip(m.category, m.uid)}
             journalRefs={jRefs.get(memo.uid)}
             onOpenEntry={openEntry}
             onAddJournal={addJournalFromMemo}
@@ -921,6 +976,19 @@ const MemoPage: React.FC = () => {
                 <span className="text-xs text-gray-500">{unfiledCount}</span>
             </button>
 
+            <div className="flex items-center justify-between px-2 pb-1 pt-4">
+                <span className="text-xs font-medium text-gray-500">여행</span>
+                <button onClick={() => setTripDialog('new')} aria-label="새 여행" title="새 여행" className="rounded-md p-1 text-gray-500 hover:bg-gray-800 hover:text-gray-200"><FiPlus size={14} /></button>
+            </div>
+            {trips.length ? [...trips].sort((a, b) => (b.start ?? '').localeCompare(a.start ?? '')).map(t => (
+                <button key={t.path} onClick={() => openTrip(t.path)} className={navRow(inTrip && tripPath === t.path)}>
+                    <span className="shrink-0">🧳</span>
+                    <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                    {t.start && <span className="shrink-0 text-xs text-gray-500">{t.start.slice(5).replace('-', '/')}</span>}
+                </button>
+            )) : (
+                <button onClick={() => setTripDialog('new')} className={`${navRow(false)} text-gray-500`}><FiPlus size={14} className="shrink-0" /><span className="flex-1">새 여행 만들기</span></button>
+            )}
             {savedViews.length > 0 && (
                 <>
                     <div className="px-2 pb-1 pt-4 text-xs font-medium text-gray-500">저장된 보기</div>
@@ -992,7 +1060,7 @@ const MemoPage: React.FC = () => {
                             <button onClick={() => setEditingUid(editing ? null : uid)} title={editing ? '보기로 돌아가기' : '바로 고치기 (자동 저장)'} className={`${iconBtn} flex items-center gap-1 text-xs`}>
                                 {editing ? <FiEye size={15} /> : <FiEdit2 size={15} />} {editing ? '보기' : '고치기'}
                             </button>
-                            <button onClick={() => m.kind !== 'journal' && setEditor({memo: m, kind: m.kind})} title="전체 편집 화면" aria-label="전체 편집 화면" className={iconBtn}>
+                            <button onClick={() => (m.kind === 'place' ? openTrip(m.category, m.uid, true) : m.kind !== 'journal' && setEditor({memo: m, kind: m.kind}))} title="전체 편집 화면" aria-label="전체 편집 화면" className={iconBtn}>
                                 <FiMaximize2 size={15} />
                             </button>
                         </>
@@ -1026,6 +1094,8 @@ const MemoPage: React.FC = () => {
         {id: 'new-todo', label: '새 할일 쓰기', run: () => openNew('todo')},
         {id: 'new-link', label: '링크 추가', run: () => setLinkDialog(true)},
         {id: 'inbox', label: '정리 안 된 기록 보기', run: () => goList('all', '')},
+        {id: 'new-trip', label: '새 여행 만들기', hint: '여행', run: () => setTripDialog('new')},
+        ...trips.map(t => ({id: `trip:${t.path}`, label: `🧳 ${t.title}`, hint: '여행', run: () => openTrip(t.path)})),
         {id: 'search', label: '목록에서 검색', hint: '본문·댓글', run: goSearch},
         {id: 'settings', label: '설정', run: () => navigate('/memo/settings')},
     ];
@@ -1040,7 +1110,7 @@ const MemoPage: React.FC = () => {
             <header ref={headerRef} className="sticky top-0 z-30 border-b border-gray-800 bg-gray-900/95 pt-[env(safe-area-inset-top)] backdrop-blur">
                 <div className={`mx-auto max-w-3xl space-y-2 px-4 py-2 lg:px-6 ${panelOpen ? 'lg:max-w-[1800px]' : 'lg:max-w-7xl'}`}>
                     <div className="flex flex-wrap items-center gap-2">
-                        <h1 className={!isList ? 'order-1 flex-1 text-lg font-semibold text-gray-100 lg:w-72 lg:flex-none' : 'sr-only'}>{isHome ? '홈' : inJournal ? '일지' : '메모'}</h1>
+                        <h1 className={!isList ? 'order-1 flex-1 text-lg font-semibold text-gray-100 lg:w-72 lg:flex-none' : 'sr-only'}>{isHome ? '홈' : inJournal ? '일지' : inTrip ? '여행' : '메모'}</h1>
                         <div className={`order-1 flex-1 rounded-lg bg-gray-800 p-0.5 text-sm lg:w-72 lg:flex-none ${!isList ? 'hidden' : 'flex'}`}>
                             {TABS.map(t => (
                                 <button
@@ -1141,6 +1211,9 @@ const MemoPage: React.FC = () => {
                             </span>
                             {isList && (
                                 <>
+                                    {folder && tripOf(folder) && (
+                                        <button onClick={() => openTrip(folder)} className="shrink-0 rounded-lg bg-emerald-700 px-2.5 py-1.5 font-medium text-white">🧳 여행 화면</button>
+                                    )}
                                     {hasFilter && !hiddenView && (
                                         <button onClick={saveCurrentView} title="지금 조건을 이름 붙여 저장" className="shrink-0 rounded-lg bg-gray-800 px-2 py-1.5 text-gray-200">
                                             보기 저장
@@ -1225,6 +1298,30 @@ const MemoPage: React.FC = () => {
                 <main className={`mx-auto min-w-0 max-w-3xl flex-1 px-4 pb-32 pt-4 lg:mx-0 lg:max-w-none lg:px-0 ${splitOpen ? 'lg:hidden' : ''}`}>
                     {loading ? (
                         <p className="py-10 text-center text-gray-500">불러오는 중…</p>
+                    ) : inTrip && tripOf(tripPath) ? (
+                        <TripView
+                            key={tripPath!}
+                            trip={tripOf(tripPath)!}
+                            places={memos.filter(m => m.kind === 'place' && m.category === tripPath)}
+                            memos={memos.filter(m => m.category === tripPath && (m.kind === 'memo' || m.kind === 'todo') && !m.isHidden)}
+                            top={headerH}
+                            focusPlace={tripFocus.uid}
+                            editPlace={tripFocus.edit}
+                            focusKey={tripFocus.n}
+                            recordCount={recordCount}
+                            onChanged={reload}
+                            onSaveTrip={saveTrip}
+                            onSettings={() => setTripDialog(tripOf(tripPath))}
+                            onOpenItem={m => showItem(m.uid, {title: m.kind === 'place' ? '장소 메모·기록' : '여행 메모', popup: true})}
+                            onNewMemo={k => setEditor({memo: null, kind: k, folder: tripPath!})}
+                            onOpenJournal={d => openJournal(d)}
+                            toast={showToast}
+                        />
+                    ) : inTrip ? (
+                        <div className="py-16 text-center text-gray-500">
+                            <p>여행을 골라 주세요.</p>
+                            <button onClick={() => setTripDialog('new')} className="mt-3 rounded-lg bg-emerald-600 px-4 py-2 text-white">새 여행 만들기</button>
+                        </div>
                     ) : inJournal ? (
                         <JournalView
                             date={journalDate}
@@ -1472,6 +1569,28 @@ const MemoPage: React.FC = () => {
                     }}
                 />
             )}
+            {tripDialog && (
+                <TripSettingsDialog
+                    trip={tripDialog === 'new' ? null : tripDialog}
+                    existingPaths={trips.map(t => t.path)}
+                    onClose={() => setTripDialog(null)}
+                    onDelete={t => {
+                        if (!tripOf(t.path)) return setTripDialog(null);
+                        if (!window.confirm(`‘${t.title}’ 여행 설정(기간·출발지·일차 메모)을 지울까요?\n장소와 메모는 ‘${pathLabel(t.path)}’ 자리에 그대로 남습니다.`)) return;
+                        saveTrips(trips.filter(x => x.path !== t.path));
+                        setTripDialog(null);
+                        if (tripPath === t.path) setSection('list');
+                    }}
+                    onSave={async (t, isNew) => {
+                        if (isNew || !folderPaths.includes(t.path)) await addFolder(t.path);
+                        await saveTrip(t);
+                        await reload();
+                        setTripDialog(null);
+                        showToast(isNew ? `‘${t.title}’ 여행을 만들었어요` : '여행 설정을 저장했어요');
+                        openTripAfterSave.current = t.path;
+                    }}
+                />
+            )}
             {linkDialog && (
                 <LinkDialog
                     initialText=""
@@ -1601,7 +1720,7 @@ const MemoPage: React.FC = () => {
                     actions={switcherActions}
                     canSplit={wide}
                     onOpen={(m, split) => openItem(m, split)}
-                    onPlace={path => goList(tab === 'images' ? 'all' : tab, path)}
+                    onPlace={path => (tripOf(path) ? openTrip(path) : goList(tab === 'images' ? 'all' : tab, path))}
                     onClose={() => setSwitcher(false)}
                 />
             )}
